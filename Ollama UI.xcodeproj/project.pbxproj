@@ -1,0 +1,546 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXContainerItemProxy section */
+		AA305ACF2E6E57A800206096 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA305AB82E6E57A700206096 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA305ABF2E6E57A700206096;
+			remoteInfo = "Ollama UI";
+		};
+		AA305AD92E6E57A800206096 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA305AB82E6E57A700206096 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA305ABF2E6E57A700206096;
+			remoteInfo = "Ollama UI";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		AA305AC02E6E57A700206096 /* Ollama UI.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Ollama UI.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA305ACE2E6E57A800206096 /* Ollama UITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Ollama UITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA305AD82E6E57A800206096 /* Ollama UIUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Ollama UIUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		AA305AC22E6E57A700206096 /* Ollama UI */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "Ollama UI";
+			sourceTree = "<group>";
+		};
+		AA305AD12E6E57A800206096 /* Ollama UITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "Ollama UITests";
+			sourceTree = "<group>";
+		};
+		AA305ADB2E6E57A800206096 /* Ollama UIUITests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = "Ollama UIUITests";
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		AA305ABD2E6E57A700206096 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA305ACB2E6E57A800206096 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA305AD52E6E57A800206096 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		AA305AB72E6E57A700206096 = {
+			isa = PBXGroup;
+			children = (
+				AA305AC22E6E57A700206096 /* Ollama UI */,
+				AA305AD12E6E57A800206096 /* Ollama UITests */,
+				AA305ADB2E6E57A800206096 /* Ollama UIUITests */,
+				AA305AC12E6E57A700206096 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		AA305AC12E6E57A700206096 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AA305AC02E6E57A700206096 /* Ollama UI.app */,
+				AA305ACE2E6E57A800206096 /* Ollama UITests.xctest */,
+				AA305AD82E6E57A800206096 /* Ollama UIUITests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		AA305ABF2E6E57A700206096 /* Ollama UI */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA305AE22E6E57A800206096 /* Build configuration list for PBXNativeTarget "Ollama UI" */;
+			buildPhases = (
+				AA305ABC2E6E57A700206096 /* Sources */,
+				AA305ABD2E6E57A700206096 /* Frameworks */,
+				AA305ABE2E6E57A700206096 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				AA305AC22E6E57A700206096 /* Ollama UI */,
+			);
+			name = "Ollama UI";
+			packageProductDependencies = (
+			);
+			productName = "Ollama UI";
+			productReference = AA305AC02E6E57A700206096 /* Ollama UI.app */;
+			productType = "com.apple.product-type.application";
+		};
+		AA305ACD2E6E57A800206096 /* Ollama UITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA305AE52E6E57A800206096 /* Build configuration list for PBXNativeTarget "Ollama UITests" */;
+			buildPhases = (
+				AA305ACA2E6E57A800206096 /* Sources */,
+				AA305ACB2E6E57A800206096 /* Frameworks */,
+				AA305ACC2E6E57A800206096 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AA305AD02E6E57A800206096 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				AA305AD12E6E57A800206096 /* Ollama UITests */,
+			);
+			name = "Ollama UITests";
+			packageProductDependencies = (
+			);
+			productName = "Ollama UITests";
+			productReference = AA305ACE2E6E57A800206096 /* Ollama UITests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		AA305AD72E6E57A800206096 /* Ollama UIUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AA305AE82E6E57A800206096 /* Build configuration list for PBXNativeTarget "Ollama UIUITests" */;
+			buildPhases = (
+				AA305AD42E6E57A800206096 /* Sources */,
+				AA305AD52E6E57A800206096 /* Frameworks */,
+				AA305AD62E6E57A800206096 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				AA305ADA2E6E57A800206096 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				AA305ADB2E6E57A800206096 /* Ollama UIUITests */,
+			);
+			name = "Ollama UIUITests";
+			packageProductDependencies = (
+			);
+			productName = "Ollama UIUITests";
+			productReference = AA305AD82E6E57A800206096 /* Ollama UIUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		AA305AB82E6E57A700206096 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1640;
+				LastUpgradeCheck = 1640;
+				TargetAttributes = {
+					AA305ABF2E6E57A700206096 = {
+						CreatedOnToolsVersion = 16.4;
+					};
+					AA305ACD2E6E57A800206096 = {
+						CreatedOnToolsVersion = 16.4;
+						TestTargetID = AA305ABF2E6E57A700206096;
+					};
+					AA305AD72E6E57A800206096 = {
+						CreatedOnToolsVersion = 16.4;
+						TestTargetID = AA305ABF2E6E57A700206096;
+					};
+				};
+			};
+			buildConfigurationList = AA305ABB2E6E57A700206096 /* Build configuration list for PBXProject "Ollama UI" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = AA305AB72E6E57A700206096;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = AA305AC12E6E57A700206096 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				AA305ABF2E6E57A700206096 /* Ollama UI */,
+				AA305ACD2E6E57A800206096 /* Ollama UITests */,
+				AA305AD72E6E57A800206096 /* Ollama UIUITests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		AA305ABE2E6E57A700206096 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA305ACC2E6E57A800206096 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA305AD62E6E57A800206096 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		AA305ABC2E6E57A700206096 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA305ACA2E6E57A800206096 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AA305AD42E6E57A800206096 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		AA305AD02E6E57A800206096 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA305ABF2E6E57A700206096 /* Ollama UI */;
+			targetProxy = AA305ACF2E6E57A800206096 /* PBXContainerItemProxy */;
+		};
+		AA305ADA2E6E57A800206096 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA305ABF2E6E57A700206096 /* Ollama UI */;
+			targetProxy = AA305AD92E6E57A800206096 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		AA305AE02E6E57A800206096 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.5;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		AA305AE12E6E57A800206096 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.5;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		AA305AE32E6E57A800206096 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "Ollama UI/Ollama_UI.entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.padaize.Ollama-UI";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		AA305AE42E6E57A800206096 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = "Ollama UI/Ollama_UI.entitlements";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.padaize.Ollama-UI";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		AA305AE62E6E57A800206096 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.padaize.Ollama-UITests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Ollama UI.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Ollama UI";
+			};
+			name = Debug;
+		};
+		AA305AE72E6E57A800206096 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.5;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.padaize.Ollama-UITests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Ollama UI.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Ollama UI";
+			};
+			name = Release;
+		};
+		AA305AE92E6E57A800206096 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.padaize.Ollama-UIUITests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = "Ollama UI";
+			};
+			name = Debug;
+		};
+		AA305AEA2E6E57A800206096 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "com.padaize.Ollama-UIUITests";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_TARGET_NAME = "Ollama UI";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		AA305ABB2E6E57A700206096 /* Build configuration list for PBXProject "Ollama UI" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA305AE02E6E57A800206096 /* Debug */,
+				AA305AE12E6E57A800206096 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA305AE22E6E57A800206096 /* Build configuration list for PBXNativeTarget "Ollama UI" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA305AE32E6E57A800206096 /* Debug */,
+				AA305AE42E6E57A800206096 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA305AE52E6E57A800206096 /* Build configuration list for PBXNativeTarget "Ollama UITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA305AE62E6E57A800206096 /* Debug */,
+				AA305AE72E6E57A800206096 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AA305AE82E6E57A800206096 /* Build configuration list for PBXNativeTarget "Ollama UIUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AA305AE92E6E57A800206096 /* Debug */,
+				AA305AEA2E6E57A800206096 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = AA305AB82E6E57A700206096 /* Project object */;
+}
