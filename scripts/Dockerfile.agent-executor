@@ -1,0 +1,52 @@
+# Agent Executor - Multi-runtime container for Manus-style AI agents
+# Supports: Python 3.11, Node.js 20 LTS, common CLI tools
+
+FROM python:3.11-slim
+
+# Install Node.js 20 LTS and common tools
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    git \
+    jq \
+    wget \
+    unzip \
+    ca-certificates \
+    gnupg \
+    && mkdir -p /etc/apt/keyrings \
+    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
+    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_20.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list \
+    && apt-get update \
+    && apt-get install -y nodejs \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+# Verify installations
+RUN python3 --version && node --version && npm --version
+
+# Install common Python packages for agent workflows
+RUN pip install --no-cache-dir \
+    requests \
+    beautifulsoup4 \
+    lxml \
+    pandas \
+    numpy \
+    pillow \
+    pyyaml \
+    python-dotenv \
+    httpx \
+    aiohttp \
+    markdown
+
+# Install common Node.js tools globally
+RUN npm install -g \
+    typescript \
+    tsx \
+    esbuild \
+    prettier \
+    eslint
+
+# Create workspace directory
+WORKDIR /workspace
+
+# Default command keeps container running
+CMD ["tail", "-f", "/dev/null"]

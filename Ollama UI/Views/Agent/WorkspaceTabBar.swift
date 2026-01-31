@@ -8,12 +8,14 @@
 import SwiftUI
 
 enum WorkspaceTab: String, CaseIterable {
+    case timeline = "Timeline"
     case files = "Files"
     case browser = "Browser"
     case console = "Console"
 
     var icon: String {
         switch self {
+        case .timeline: return "clock.arrow.circlepath"
         case .files: return "doc.text"
         case .browser: return "globe"
         case .console: return "terminal"

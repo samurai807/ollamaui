@@ -1,0 +1,7 @@
+DerivedData/
+.pnpm-home/
+.npm-cache/
+.npm-global/
+node_modules/
+*.xcuserstate
+xcuserdata/

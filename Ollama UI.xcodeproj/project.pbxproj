@@ -6,6 +6,12 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		AA89DA8A2F0BD40100E3DF82 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = AA89DA892F0BD40100E3DF82 /* SwiftTerm */; };
+		AAINJECT032F0BD60100E3DF82 /* Inject in Frameworks */ = {isa = PBXBuildFile; productRef = AAINJECT022F0BD60100E3DF82 /* Inject */; };
+		AASTAGE012F0BD50100E3DF82 /* Stagehand in Frameworks */ = {isa = PBXBuildFile; productRef = AASTAGE002F0BD50100E3DF82 /* Stagehand */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		AA305ACF2E6E57A800206096 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -52,6 +58,9 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AA89DA8A2F0BD40100E3DF82 /* SwiftTerm in Frameworks */,
+				AASTAGE012F0BD50100E3DF82 /* Stagehand in Frameworks */,
+				AAINJECT032F0BD60100E3DF82 /* Inject in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -112,6 +121,9 @@
 			);
 			name = "Ollama UI";
 			packageProductDependencies = (
+				AA89DA892F0BD40100E3DF82 /* SwiftTerm */,
+				AASTAGE002F0BD50100E3DF82 /* Stagehand */,
+				AAINJECT022F0BD60100E3DF82 /* Inject */,
 			);
 			productName = "Ollama UI";
 			productReference = AA305AC02E6E57A700206096 /* Ollama UI.app */;
@@ -170,8 +182,10 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
+				CLASSPREFIX = com.zenithia;
 				LastSwiftUpdateCheck = 1640;
 				LastUpgradeCheck = 1640;
+				ORGANIZATIONNAME = com.zenithia;
 				TargetAttributes = {
 					AA305ABF2E6E57A700206096 = {
 						CreatedOnToolsVersion = 16.4;
@@ -195,6 +209,11 @@
 			);
 			mainGroup = AA305AB72E6E57A700206096;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				AA89DA882F0BD40100E3DF82 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
+				AASTAGEREF2F0BD50100E3DF82 /* XCLocalSwiftPackageReference "Stagehand" */,
+				AAINJECT012F0BD60100E3DF82 /* XCRemoteSwiftPackageReference "Inject" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = AA305AC12E6E57A700206096 /* Products */;
 			projectDirPath = "";
@@ -304,9 +323,10 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
+				EMIT_FRONTEND_COMMAND_LINES = YES;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_NO_COMMON_BLOCKS = YES;
@@ -367,9 +387,10 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				EMIT_FRONTEND_COMMAND_LINES = YES;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
-				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GCC_C_LANGUAGE_STANDARD = gnu17;
 				GCC_NO_COMMON_BLOCKS = YES;
 				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
@@ -396,18 +417,29 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = X8M87M35J2;
+				EMIT_FRONTEND_COMMAND_LINES = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Allow Ollama UI to capture your voice notes.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Allow Ollama UI to transcribe your recorded voice.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
+				OTHER_LDFLAGS = (
+					"-Xlinker",
+					"-interposable",
+				);
+				OTHER_SWIFT_FLAGS = "-Xfrontend -debug-time-function-bodies";
 				PRODUCT_BUNDLE_IDENTIFIER = "com.padaize.Ollama-UI";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
+				SWIFT_COMPILATION_MODE = singlefile;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_USE_INTEGRATED_DRIVER = NO;
 				SWIFT_VERSION = 5.0;
 			};
 			name = Debug;
@@ -421,9 +453,12 @@
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = X8M87M35J2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Allow Ollama UI to capture your voice notes.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Allow Ollama UI to transcribe your recorded voice.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -541,6 +576,49 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		AASTAGEREF2F0BD50100E3DF82 /* XCLocalSwiftPackageReference "Stagehand" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Stagehand;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		AA89DA882F0BD40100E3DF82 /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.5.0;
+			};
+		};
+		AAINJECT012F0BD60100E3DF82 /* XCRemoteSwiftPackageReference "Inject" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/krzysztofzablocki/Inject";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 1.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AA89DA892F0BD40100E3DF82 /* SwiftTerm */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA89DA882F0BD40100E3DF82 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
+			productName = SwiftTerm;
+		};
+		AAINJECT022F0BD60100E3DF82 /* Inject */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AAINJECT012F0BD60100E3DF82 /* XCRemoteSwiftPackageReference "Inject" */;
+			productName = Inject;
+		};
+		AASTAGE002F0BD50100E3DF82 /* Stagehand */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Stagehand;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = AA305AB82E6E57A700206096 /* Project object */;
 }

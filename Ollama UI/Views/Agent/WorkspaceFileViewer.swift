@@ -11,9 +11,7 @@ struct WorkspaceFileViewer: View {
     @ObservedObject var agentManager: AgentManager
     @ObservedObject var chatManager: ChatManager
     @Binding var selectedFilePath: String?
-    @State private var selectedTab: WorkspaceTab = .files
-    @State private var fileContent: String = ""
-    @State private var isLoadingFile = false
+    @State private var selectedTab: WorkspaceTab = .timeline
 
     var body: some View {
         VStack(spacing: 0) {
@@ -35,27 +33,59 @@ struct WorkspaceFileViewer: View {
             // Content based on selected tab
             Group {
                 switch selectedTab {
-                case .files:
-                    FileContentView(
-                        content: fileContent,
-                        filePath: selectedFilePath
+                case .timeline:
+                    SessionTimelineView(
+                        sessionManager: agentManager.sessionManager,
+                        agentManager: agentManager
                     )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                case .files:
+                    FileBrowserTab(agentManager: agentManager)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .browser:
-                    BrowserPreviewView(agentManager: agentManager, chatManager: chatManager)
+                    browserContentWithToolCalls
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 case .console:
-                    AgentConsoleView(agentManager: agentManager)
+                    // Combined browser + terminal view (50/50 split)
+                    ConsoleWithBrowserView(agentManager: agentManager)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped() // Prevent content from overflowing
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(NSColor.windowBackgroundColor))
         .onChange(of: selectedFilePath) { _, newPath in
-            if let path = newPath {
-                loadFileContent(path: path)
+            if newPath != nil {
                 selectedTab = .files // Auto-switch to files tab
+                agentManager.selectedFilePath = newPath
+            }
+        }
+        .onChange(of: agentManager.toolCallHistory.count) { oldCount, newCount in
+            // Auto-switch to browser tab when a browser tool is invoked
+            if newCount > oldCount, let lastTool = agentManager.toolCallHistory.last {
+                if ToolManager.isBrowserTool(lastTool.tool) {
+                    selectedTab = .browser
+                }
             }
         }
     }
+
+    // MARK: - Browser Content with Tool Calls
+
+    private var browserContentWithToolCalls: some View {
+        VStack(spacing: 0) {
+            // Browser view
+            MinimalBrowserView(agentManager: agentManager)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Tool calls section (below browser, not overlay)
+            ToolCallsSection(agentManager: agentManager)
+        }
+    }
+
+    // MARK: - Header
 
     private var header: some View {
         HStack {
@@ -64,8 +94,14 @@ struct WorkspaceFileViewer: View {
 
             Spacer()
 
-            // Open in Finder button
             if agentManager.workspaceInfo != nil {
+                Button(action: agentManager.openSessionManifest) {
+                    Image(systemName: "doc.text.magnifyingglass")
+                        .font(.system(size: 12))
+                }
+                .buttonStyle(.borderless)
+                .help("Open session manifest")
+
                 Button(action: agentManager.openWorkspaceFolder) {
                     Image(systemName: "folder")
                         .font(.system(size: 12))
@@ -78,30 +114,6 @@ struct WorkspaceFileViewer: View {
         .padding(.vertical, 8)
     }
 
-    private func loadFileContent(path: String) {
-        guard let workspaceInfo = agentManager.workspaceInfo else {
-            fileContent = "Workspace not available"
-            return
-        }
-
-        isLoadingFile = true
-        let fullPath = (workspaceInfo.hostPath as NSString).appendingPathComponent(path)
-
-        DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                let content = try String(contentsOfFile: fullPath, encoding: .utf8)
-                DispatchQueue.main.async {
-                    self.fileContent = content
-                    self.isLoadingFile = false
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    self.fileContent = "Error loading file: \(error.localizedDescription)"
-                    self.isLoadingFile = false
-                }
-            }
-        }
-    }
 }
 
 // MARK: - Helper to load workspace file

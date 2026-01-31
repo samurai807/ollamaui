@@ -61,6 +61,7 @@ enum ToolActionType: String {
 struct EnhancedToolCard: View {
     let record: ToolCallRecord
     let onFileSelect: ((String) -> Void)?
+    let onOpenFile: ((String) -> Void)?
 
     @State private var isExpanded = false
     @State private var parsedActions: [ToolAction] = []
@@ -89,6 +90,27 @@ struct EnhancedToolCard: View {
         }
     }
 
+    /// Check if this is a native Swift tool (fast) or Docker-based
+    private var isNativeTool: Bool {
+        let nativeTools = ["write_file", "edit_file", "native_read_file", "mkdir", "delete_file", "list_files"]
+        return nativeTools.contains(record.tool)
+    }
+
+    private var toolTypeBadge: some View {
+        HStack(spacing: 3) {
+            Image(systemName: isNativeTool ? "bolt.fill" : "shippingbox.fill")
+                .font(.system(size: 8))
+            Text(isNativeTool ? "Native" : "Docker")
+                .font(.system(size: 9, weight: .medium))
+        }
+        .foregroundColor(isNativeTool ? .green : .blue)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(
+            Capsule().fill(isNativeTool ? Color.green.opacity(0.12) : Color.blue.opacity(0.12))
+        )
+    }
+
     private var executionTimeText: String {
         guard let result = record.result else { return "" }
         return String(format: "%.1fs", result.executionTime)
@@ -108,6 +130,9 @@ struct EnhancedToolCard: View {
                     Text(displayTitle)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundColor(.primary)
+
+                    // Native/Docker badge
+                    toolTypeBadge
 
                     Spacer()
 
@@ -141,6 +166,9 @@ struct EnhancedToolCard: View {
                                 action: action,
                                 onSelect: {
                                     onFileSelect?(action.target)
+                                },
+                                onOpen: {
+                                    onOpenFile?(action.target)
                                 }
                             )
                         }
@@ -287,16 +315,28 @@ struct EnhancedToolCard: View {
     }
 }
 
-/// Individual action row with View button
+/// Individual action row with View and Open buttons
 struct ToolActionRow: View {
     let action: ToolAction
     let onSelect: () -> Void
+    let onOpen: () -> Void
 
     @State private var isHovering = false
+    @State private var isViewHovering = false
+    @State private var isOpenHovering = false
 
     private var isViewable: Bool {
         switch action.type {
         case .createFile, .modifyFile, .readFile:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private var isOpenable: Bool {
+        switch action.type {
+        case .createFile, .modifyFile, .readFile, .createDirectory:
             return true
         default:
             return false
@@ -325,7 +365,7 @@ struct ToolActionRow: View {
 
             Spacer()
 
-            // View button for viewable actions
+            // View button for viewable actions (files only)
             if isViewable {
                 Button(action: onSelect) {
                     Text("View")
@@ -335,12 +375,35 @@ struct ToolActionRow: View {
                         .padding(.vertical, 3)
                         .background(
                             RoundedRectangle(cornerRadius: 4)
-                                .fill(isHovering ? Color.blue.opacity(0.15) : Color.blue.opacity(0.08))
+                                .fill(isViewHovering ? Color.blue.opacity(0.15) : Color.blue.opacity(0.08))
                         )
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering in
-                    isHovering = hovering
+                    isViewHovering = hovering
+                }
+            }
+
+            // Open button for files and directories
+            if isOpenable {
+                Button(action: onOpen) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.up.forward.app")
+                            .font(.system(size: 9))
+                        Text("Open")
+                            .font(.system(size: 10, weight: .medium))
+                    }
+                    .foregroundColor(.green)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(isOpenHovering ? Color.green.opacity(0.15) : Color.green.opacity(0.08))
+                    )
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    isOpenHovering = hovering
                 }
             }
         }
@@ -363,10 +426,12 @@ struct ToolActionRow: View {
         tool: "run_python",
         arguments: [
             "code": AnyCodableValue("""
-                write_file("plan/todo.md", "# Tasks\\n- Task 1")
-                mkdir("src")
-                write_file("src/index.html", "<html></html>")
+                import urllib.request, json
+                data = json.load(urllib.request.urlopen("https://api.github.com/repos/ollama/ollama"))
+                print(f"Repo stars: {data['stargazers_count']}")
                 """)
+            ,
+            "intent": AnyCodableValue("external_api")
         ],
         result: ToolResultRecord(
             success: true,
@@ -378,6 +443,8 @@ struct ToolActionRow: View {
 
     return EnhancedToolCard(record: record, onFileSelect: { path in
         print("Selected: \(path)")
+    }, onOpenFile: { path in
+        print("Open: \(path)")
     })
     .padding()
     .frame(width: 400)
@@ -386,7 +453,10 @@ struct ToolActionRow: View {
 #Preview("Enhanced Tool Card - Error") {
     let record = ToolCallRecord(
         tool: "run_python",
-        arguments: ["code": AnyCodableValue("invalid code")],
+        arguments: [
+            "code": AnyCodableValue("invalid code"),
+            "intent": AnyCodableValue("data_processing")
+        ],
         result: ToolResultRecord(
             success: false,
             output: nil,
@@ -395,7 +465,27 @@ struct ToolActionRow: View {
         )
     )
 
-    return EnhancedToolCard(record: record, onFileSelect: nil)
+    return EnhancedToolCard(record: record, onFileSelect: nil, onOpenFile: nil)
+        .padding()
+        .frame(width: 400)
+}
+
+#Preview("Enhanced Tool Card - Native Tool") {
+    let record = ToolCallRecord(
+        tool: "write_file",
+        arguments: [
+            "path": AnyCodableValue("src/app.js"),
+            "content": AnyCodableValue("console.log('Hello');")
+        ],
+        result: ToolResultRecord(
+            success: true,
+            output: "Created: src/app.js (22 bytes)",
+            error: nil,
+            executionTime: 0.015  // 15ms - native speed!
+        )
+    )
+
+    return EnhancedToolCard(record: record, onFileSelect: nil, onOpenFile: nil)
         .padding()
         .frame(width: 400)
 }
