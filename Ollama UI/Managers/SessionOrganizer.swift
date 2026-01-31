@@ -62,6 +62,8 @@ struct ClaudeSessionInfo: Identifiable, Codable, Equatable {
     var sessionId: String  // Claude Code session ID
     var cwd: String?  // Working directory
     var tty: String?  // Terminal tab identifier (e.g., /dev/ttys001)
+    var terminalId: String?  // Terminal window number (e.g., "1", "2")
+    var tabId: String?  // Tab index within window (e.g., "1", "2", "3")
     var lastActive: Date
     var status: SessionStatus
     var notes: String
@@ -72,12 +74,14 @@ struct ClaudeSessionInfo: Identifiable, Codable, Equatable {
         case completed = "completed"
     }
 
-    init(id: UUID = UUID(), name: String, sessionId: String, cwd: String? = nil, tty: String? = nil, lastActive: Date = Date(), status: SessionStatus = .idle, notes: String = "") {
+    init(id: UUID = UUID(), name: String, sessionId: String, cwd: String? = nil, tty: String? = nil, terminalId: String? = nil, tabId: String? = nil, lastActive: Date = Date(), status: SessionStatus = .idle, notes: String = "") {
         self.id = id
         self.name = name
         self.sessionId = sessionId
         self.cwd = cwd
         self.tty = tty
+        self.terminalId = terminalId
+        self.tabId = tabId
         self.lastActive = lastActive
         self.status = status
         self.notes = notes
@@ -252,6 +256,14 @@ class SessionOrganizer: ObservableObject {
 
         // Invalidate cache immediately after loading new data (no debounce needed here)
         invalidateSessionCacheImmediately()
+
+        // Auto-cleanup old completed sessions on startup
+        Task {
+            let deletedCount = await autoCleanupOldSessions(olderThanDays: 7)
+            if deletedCount > 0 {
+                print("🧹 Startup cleanup: Removed \(deletedCount) old sessions")
+            }
+        }
     }
 
     func saveState() {
@@ -267,6 +279,170 @@ class SessionOrganizer: ObservableObject {
         if let id = activeSessionId {
             UserDefaults.standard.set(id, forKey: activeSessionKey)
         }
+    }
+
+    // MARK: - TTY Validation & Cleanup
+
+    /// Validate all sessions and clean up those with invalid TTYs or unreachable terminals
+    /// - Parameter action: What to do with invalid sessions (.markCompleted, .clearTTY, or .remove)
+    /// - Returns: Number of sessions cleaned up
+    @discardableResult
+    func cleanupInvalidTTYs(action: TTYCleanupAction = .clearTTY) async -> Int {
+        let terminal = TerminalInspector.shared
+        var cleanedCount = 0
+
+        // Only validate active or idle sessions, skip completed ones
+        let activeSessions = allSessions.filter { $0.status != .completed }
+
+        guard !activeSessions.isEmpty else {
+            print("✅ No active sessions to validate")
+            return 0
+        }
+
+        print("🔍 Validating \(activeSessions.count) active sessions...")
+
+        // Step 1: Validate sessions with TTY
+        let sessionsWithTTY = activeSessions.filter { $0.tty != nil && !$0.tty!.isEmpty }
+
+        if !sessionsWithTTY.isEmpty {
+            print("🔍 Checking \(sessionsWithTTY.count) sessions with TTY...")
+            let ttys = sessionsWithTTY.compactMap { $0.tty }
+            let validationResults = await terminal.validateTTYs(ttys)
+
+            for session in sessionsWithTTY {
+                guard let tty = session.tty,
+                      let isValid = validationResults[tty],
+                      !isValid else {
+                    continue
+                }
+
+                print("⚠️ Cleaning up session with invalid TTY: \(session.name) (\(tty))")
+                await cleanupSession(session, action: action)
+                cleanedCount += 1
+            }
+        }
+
+        // Step 2: Clean up sessions without valid TTY
+        // Sessions without TTY or with "not a tty" are considered invalid
+        let sessionsWithoutTTY = activeSessions.filter {
+            $0.tty == nil || $0.tty!.isEmpty || $0.tty == "not a tty"
+        }
+
+        if !sessionsWithoutTTY.isEmpty {
+            print("🔍 Cleaning up \(sessionsWithoutTTY.count) sessions without valid TTY...")
+
+            for session in sessionsWithoutTTY {
+                print("⚠️ Cleaning up session without TTY: \(session.name) (tty: \(session.tty ?? "nil"))")
+                await cleanupSession(session, action: action)
+                cleanedCount += 1
+            }
+        }
+
+        if cleanedCount > 0 {
+            print("✅ Cleaned up \(cleanedCount) sessions without active terminals")
+            saveState()
+        } else {
+            print("✅ All active sessions have valid terminals")
+        }
+
+        return cleanedCount
+    }
+
+    /// Clean up a single session (helper method)
+    private func cleanupSession(_ session: ClaudeSessionInfo, action: TTYCleanupAction) async {
+        switch action {
+        case .markCompleted:
+            updateSessionStatus(session.sessionId, status: .completed)
+            // Archive conversation with size limits
+            SessionConversationStore.shared.archiveSession(session.sessionId)
+        case .clearTTY:
+            clearSessionTTY(session.sessionId)
+        case .remove:
+            deleteSession(sessionId: session.sessionId)
+        }
+    }
+
+    /// Clear the TTY from a session (keeps the session but removes TTY reference)
+    private func clearSessionTTY(_ sessionId: String) {
+        for domainIndex in domains.indices {
+            for workspaceIndex in domains[domainIndex].workspaces.indices {
+                if let sessionIndex = domains[domainIndex].workspaces[workspaceIndex].sessions.firstIndex(where: { $0.sessionId == sessionId }) {
+                    domains[domainIndex].workspaces[workspaceIndex].sessions[sessionIndex].tty = nil
+                    print("🧹 Cleared TTY from session: \(sessionId)")
+                    invalidateSessionCache()
+                    return
+                }
+            }
+        }
+    }
+
+    /// Update session status
+    private func updateSessionStatus(_ sessionId: String, status: ClaudeSessionInfo.SessionStatus) {
+        for domainIndex in domains.indices {
+            for workspaceIndex in domains[domainIndex].workspaces.indices {
+                if let sessionIndex = domains[domainIndex].workspaces[workspaceIndex].sessions.firstIndex(where: { $0.sessionId == sessionId }) {
+                    domains[domainIndex].workspaces[workspaceIndex].sessions[sessionIndex].status = status
+                    print("📝 Updated session status to \(status): \(sessionId)")
+                    invalidateSessionCache()
+                    return
+                }
+            }
+        }
+    }
+
+    enum TTYCleanupAction {
+        case markCompleted  // Mark session as completed
+        case clearTTY      // Remove TTY reference but keep session
+        case remove        // Delete the session entirely
+    }
+
+    /// Delete all completed sessions and their conversation data
+    /// - Returns: Number of sessions deleted
+    @discardableResult
+    func deleteCompletedSessions() -> Int {
+        let completedSessions = allSessions.filter { $0.status == .completed }
+
+        guard !completedSessions.isEmpty else {
+            print("✅ No completed sessions to delete")
+            return 0
+        }
+
+        print("🗑️ Deleting \(completedSessions.count) completed sessions...")
+
+        for session in completedSessions {
+            print("🗑️ Deleting session: \(session.name) (\(session.sessionId.prefix(8)))")
+            deleteSession(sessionId: session.sessionId)
+        }
+
+        print("✅ Deleted \(completedSessions.count) completed sessions")
+        return completedSessions.count
+    }
+
+    /// Auto-cleanup sessions older than specified days
+    /// - Parameter days: Age threshold in days (default: 7)
+    /// - Returns: Number of sessions deleted
+    @discardableResult
+    func autoCleanupOldSessions(olderThanDays days: Int = 7) -> Int {
+        let cutoffDate = Calendar.current.date(byAdding: .day, value: -days, to: Date())!
+        let oldSessions = allSessions.filter { session in
+            session.status == .completed && session.lastActive < cutoffDate
+        }
+
+        guard !oldSessions.isEmpty else {
+            print("✅ No old sessions to clean up (age: \(days) days)")
+            return 0
+        }
+
+        print("🧹 Auto-cleanup: Deleting \(oldSessions.count) sessions older than \(days) days...")
+
+        for session in oldSessions {
+            let age = Calendar.current.dateComponents([.day], from: session.lastActive, to: Date()).day ?? 0
+            print("🗑️ Deleting old session: \(session.name) (\(age) days old)")
+            deleteSession(sessionId: session.sessionId)
+        }
+
+        print("✅ Auto-cleanup complete: Deleted \(oldSessions.count) old sessions")
+        return oldSessions.count
     }
 
     // MARK: - Domain Management
@@ -380,18 +556,37 @@ class SessionOrganizer: ObservableObject {
     }
 
     func deleteSession(_ session: ClaudeSessionInfo) {
+        deleteSession(sessionId: session.sessionId)
+    }
+
+    func deleteSession(sessionId: String) {
+        // Delete conversation data first
+        SessionConversationStore.shared.deleteSession(sessionId)
+
         for (di, domain) in domains.enumerated() {
             for (wi, workspace) in domain.workspaces.enumerated() {
-                if let si = workspace.sessions.firstIndex(where: { $0.id == session.id }) {
+                if let si = workspace.sessions.firstIndex(where: { $0.sessionId == sessionId }) {
                     domains[di].workspaces[wi].sessions.remove(at: si)
-                    if activeSessionId == session.sessionId {
+                    if activeSessionId == sessionId {
                         activeSessionId = nil
                     }
                     invalidateSessionCache()
                     saveState()
+                    print("🗑️ Deleted session and conversation data: \(sessionId)")
                     return
                 }
             }
+        }
+
+        // Also check unassigned sessions
+        if let index = unassignedSessions.firstIndex(where: { $0.sessionId == sessionId }) {
+            unassignedSessions.remove(at: index)
+            if activeSessionId == sessionId {
+                activeSessionId = nil
+            }
+            invalidateSessionCache()
+            saveState()
+            print("🗑️ Deleted unassigned session: \(sessionId)")
         }
     }
 
@@ -404,11 +599,33 @@ class SessionOrganizer: ObservableObject {
 
     /// Called when a new Claude Code session is detected
     /// Auto-assigns to Work domain based on project path
-    func registerSession(sessionId: String, cwd: String?, tty: String? = nil) {
-        // Check if already exists in hierarchy
+    func registerSession(sessionId: String, cwd: String?, tty: String? = nil, terminalId: String? = nil, tabId: String? = nil) {
+        // Validate and sanitize TTY value
+        // Only accept valid TTY paths, reject invalid values like "not a tty"
+        let validTty: String? = {
+            guard let ttyValue = tty, !ttyValue.isEmpty else { return nil }
+            // Reject invalid TTY values
+            let invalidValues = ["not a tty", "??", "undefined", "null"]
+            if invalidValues.contains(ttyValue) || ttyValue.contains("not a tty") {
+                print("⚠️ Rejecting invalid TTY value: \(ttyValue)")
+                return nil
+            }
+            return ttyValue
+        }()
+
+        // Check if a session with same (cwd + tty) already exists
+        // This allows reusing the same session entry when restarting Claude in the same terminal
+        if let existingSession = findSessionByTerminal(cwd: cwd, tty: validTty) {
+            print("📁 Reusing existing session \(existingSession.sessionId.prefix(8)) for terminal \(validTty ?? "nil")")
+            // Update the session ID and last active time
+            updateSessionId(oldId: existingSession.sessionId, newId: sessionId, tty: validTty)
+            return
+        }
+
+        // Check if already exists in hierarchy by session ID
         if findSession(bySessionId: sessionId) != nil {
             // Update last active time and tty (tty may change if Terminal tab is reopened)
-            updateSessionActivity(sessionId: sessionId, tty: tty)
+            updateSessionActivity(sessionId: sessionId, tty: validTty, terminalId: terminalId, tabId: tabId)
             return
         }
 
@@ -416,7 +633,7 @@ class SessionOrganizer: ObservableObject {
         if unassignedSessions.contains(where: { $0.sessionId == sessionId }) {
             // Update the tty for unassigned session
             if let index = unassignedSessions.firstIndex(where: { $0.sessionId == sessionId }) {
-                unassignedSessions[index].tty = tty
+                unassignedSessions[index].tty = validTty
                 unassignedSessions[index].lastActive = Date()
             }
             return
@@ -425,16 +642,18 @@ class SessionOrganizer: ObservableObject {
         // Extract project name from path
         let projectName = cwd?.components(separatedBy: "/").last ?? "Unknown Project"
 
-        // Create the session with tty
+        // Create the session with validated tty
         let session = ClaudeSessionInfo(
             name: projectName,
             sessionId: sessionId,
             cwd: cwd,
-            tty: tty,
+            tty: validTty,
+            terminalId: terminalId,
+            tabId: tabId,
             status: .active
         )
 
-        print("📁 Registering session \(sessionId.prefix(8))..., tty=\(tty ?? "nil")")
+        print("📁 Registering session \(sessionId.prefix(8))..., tty=\(validTty ?? "nil")")
 
         // Auto-assign to Work domain if we have a valid project path
         if let cwd = cwd, !cwd.isEmpty {
@@ -496,7 +715,7 @@ class SessionOrganizer: ObservableObject {
         return domains[domainIndex].workspaces.first(where: { $0.name == name }) ?? workspace
     }
 
-    func updateSessionActivity(sessionId: String, tty: String? = nil) {
+    func updateSessionActivity(sessionId: String, tty: String? = nil, terminalId: String? = nil, tabId: String? = nil) {
         for (di, domain) in domains.enumerated() {
             for (wi, workspace) in domain.workspaces.enumerated() {
                 if let si = workspace.sessions.firstIndex(where: { $0.sessionId == sessionId }) {
@@ -505,6 +724,13 @@ class SessionOrganizer: ObservableObject {
                     // Update tty if provided (it may change if Terminal is reopened)
                     if let tty = tty {
                         domains[di].workspaces[wi].sessions[si].tty = tty
+                    }
+                    // Update terminal and tab IDs if provided
+                    if let terminalId = terminalId {
+                        domains[di].workspaces[wi].sessions[si].terminalId = terminalId
+                    }
+                    if let tabId = tabId {
+                        domains[di].workspaces[wi].sessions[si].tabId = tabId
                     }
                     saveState()
                     return
@@ -522,6 +748,43 @@ class SessionOrganizer: ObservableObject {
             }
         }
         return nil
+    }
+
+    /// Find existing session by terminal (cwd + tty combo)
+    func findSessionByTerminal(cwd: String?, tty: String?) -> ClaudeSessionInfo? {
+        guard let cwd = cwd, !cwd.isEmpty,
+              let tty = tty, !tty.isEmpty, tty != "not a tty" else {
+            return nil
+        }
+
+        for domain in domains {
+            for workspace in domain.workspaces {
+                if let session = workspace.sessions.first(where: {
+                    $0.cwd == cwd && $0.tty == tty
+                }) {
+                    return session
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Update session ID when reusing a session for a new Claude Code instance
+    func updateSessionId(oldId: String, newId: String, tty: String?) {
+        for (domainIndex, domain) in domains.enumerated() {
+            for (workspaceIndex, workspace) in domain.workspaces.enumerated() {
+                if let sessionIndex = workspace.sessions.firstIndex(where: { $0.sessionId == oldId }) {
+                    domains[domainIndex].workspaces[workspaceIndex].sessions[sessionIndex].sessionId = newId
+                    domains[domainIndex].workspaces[workspaceIndex].sessions[sessionIndex].lastActive = Date()
+                    if let tty = tty {
+                        domains[domainIndex].workspaces[workspaceIndex].sessions[sessionIndex].tty = tty
+                    }
+                    invalidateSessionCache()
+                    saveState()
+                    return
+                }
+            }
+        }
     }
 
     /// Get the domain and workspace for a session

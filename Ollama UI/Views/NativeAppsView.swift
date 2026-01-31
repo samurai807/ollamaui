@@ -38,6 +38,7 @@ struct NativeAppsView: View {
     // Claude Code conversation (read-only viewer)
     @State private var claudeConversation: [ClaudeMessage] = []
     @State private var currentSessionId: String?
+    @State private var lastResponse: String = ""  // Last assistant response for quick display
 
     // Persistent conversation store
     @StateObject private var conversationStore = SessionConversationStore.shared
@@ -61,22 +62,31 @@ struct NativeAppsView: View {
     // Copy feedback
     @State private var showCopiedFeedback = false
 
+    // Debug preview for AI suggestions
+    @State private var showSuggestionDebug = false
+    @State private var suggestionDebugContext: SuggestionDebugContext?
+
+    // Debug: Hook messages inspector
+    @State private var showHookMessagesInspector = false
+
     struct ClaudeMessage: Identifiable, Codable {
         let id: UUID
         let role: Role
         let content: String
         let timestamp: Date
+        let tools: [String]?  // Tool names used (e.g., ["Bash", "Read"])
 
         enum Role: String, Codable {
             case user
             case assistant
         }
 
-        init(id: UUID = UUID(), role: Role, content: String, timestamp: Date) {
+        init(id: UUID = UUID(), role: Role, content: String, timestamp: Date, tools: [String]? = nil) {
             self.id = id
             self.role = role
             self.content = content
             self.timestamp = timestamp
+            self.tools = tools
         }
     }
 
@@ -201,10 +211,12 @@ struct NativeAppsView: View {
                 forName: .terminalOutputReceived,
                 object: nil,
                 queue: .main
-            ) { [self] notification in
+            ) { notification in
                 if let output = notification.userInfo?["output"] as? TerminalOutput {
-                    commandOutput = output.output
-                    isExecutingCommand = false
+                    Task { @MainActor in
+                        commandOutput = output.output
+                        isExecutingCommand = false
+                    }
                 }
             }
 
@@ -230,6 +242,12 @@ struct NativeAppsView: View {
                         print("   - messages count: \(context.messages.count)")
                         print("   - transcriptPath: \(context.transcriptPath ?? "nil")")
 
+                        // Auto-switch to this session if it's different from current
+                        if organizer.activeSessionId != sessionId {
+                            print("🔄 Auto-switching to active session: \(sessionId.prefix(8))")
+                            organizer.selectSession(sessionId)
+                        }
+
                         // Start transcript watcher if streaming mode is enabled and we have a path
                         if useStreamingMode,
                            let transcriptPath = context.transcriptPath,
@@ -243,9 +261,30 @@ struct NativeAppsView: View {
                         // Fetch stored messages once for both user and assistant checks
                         let storedMessages = conversationStore.getConversation(for: sessionId)
 
-                        // Extract last user message from context.messages
+                        // Filter out progress messages and extract actual user/assistant messages
+                        // Supports both old format (nested message.role) and new format (direct role)
+                        let actualMessages = context.messages.filter { msg in
+                            // Skip progress messages
+                            if let msgType = msg["type"] as? String, msgType == "progress" {
+                                return false
+                            }
+                            // New format: direct role field
+                            if let role = msg["role"] as? String {
+                                return role == "user" || role == "assistant"
+                            }
+                            // Old format: nested message.role
+                            if let message = msg["message"] as? [String: Any],
+                               let role = message["role"] as? String {
+                                return role == "user" || role == "assistant"
+                            }
+                            return false
+                        }
+
+                        print("   - Filtered messages: \(actualMessages.count) of \(context.messages.count)")
+
+                        // Extract last user message from filtered messages
                         var userMessage: ClaudeMessage?
-                        if let lastUserMsg = context.messages.last(where: { msg in
+                        if let lastUserMsg = actualMessages.last(where: { msg in
                             if let message = msg["message"] as? [String: Any],
                                let role = message["role"] as? String {
                                 return role == "user"
@@ -257,7 +296,15 @@ struct NativeAppsView: View {
                             if let textContent = message["content"] as? String {
                                 userContent = textContent
                             } else if let contentArray = message["content"] as? [[String: Any]] {
-                                userContent = contentArray.compactMap { $0["text"] as? String }.joined(separator: "\n")
+                                // Handle both text blocks and tool_result blocks
+                                for item in contentArray {
+                                    if let text = item["text"] as? String {
+                                        userContent += text
+                                    } else if item["type"] as? String == "tool_result",
+                                              let content = item["content"] as? String {
+                                        userContent = String(content.prefix(500)) // Truncate tool results
+                                    }
+                                }
                             }
 
                             print("   - Extracted user content length: \(userContent.count)")
@@ -290,7 +337,55 @@ struct NativeAppsView: View {
                         var assistantMessage: ClaudeMessage?
                         let lastStoredAssistant = storedMessages.last(where: { $0.role == .assistant })
                         let lastStoredContent = lastStoredAssistant?.content ?? ""
-                        let newContent = context.lastResponse
+
+                        // Try context.lastResponse first, fallback to extracting from filtered messages
+                        var newContent = context.lastResponse
+                        var assistantTools: [String]? = nil
+
+                        // Find the last assistant message to extract tools
+                        let lastAssistantMsg = actualMessages.last(where: { msg in
+                            // New format: direct role
+                            if let role = msg["role"] as? String {
+                                return role == "assistant"
+                            }
+                            // Old format: nested message.role
+                            if let message = msg["message"] as? [String: Any],
+                               let role = message["role"] as? String {
+                                return role == "assistant"
+                            }
+                            return false
+                        })
+
+                        // Extract tools from the last assistant message (new format)
+                        if let lastAssistantMsg = lastAssistantMsg {
+                            if let tools = lastAssistantMsg["tools"] as? [String], !tools.isEmpty {
+                                assistantTools = tools
+                                print("   🔧 Extracted tools: \(tools)")
+                            }
+                        }
+
+                        if newContent.isEmpty {
+                            // Fallback: Extract content from filtered messages array
+                            if let lastAssistantMsg = lastAssistantMsg {
+                                // New format: direct content
+                                if let textContent = lastAssistantMsg["content"] as? String {
+                                    newContent = textContent
+                                }
+                                // Old format: nested message.content
+                                else if let message = lastAssistantMsg["message"] as? [String: Any] {
+                                    if let textContent = message["content"] as? String {
+                                        newContent = textContent
+                                    } else if let contentArray = message["content"] as? [[String: Any]] {
+                                        newContent = contentArray.compactMap {
+                                            $0["type"] as? String == "text" ? $0["text"] as? String : nil
+                                        }.joined(separator: "\n")
+                                    }
+                                }
+                                if !newContent.isEmpty {
+                                    print("   ℹ️ Fallback: Extracted assistant content from messages (length: \(newContent.count))")
+                                }
+                            }
+                        }
 
                         // Determine if this is new content, an update, or a duplicate
                         let similarity = Self.calculateSimilarity(newContent, lastStoredContent)
@@ -306,14 +401,15 @@ struct NativeAppsView: View {
                             assistantMessage = ClaudeMessage(
                                 role: .assistant,
                                 content: newContent,
-                                timestamp: Date()
+                                timestamp: Date(),
+                                tools: assistantTools
                             )
-                            // Persist to store
+                            // Persist to store (tools not persisted in StoredClaudeMessage for now)
                             conversationStore.addMessage(
                                 StoredClaudeMessage(role: .assistant, content: newContent, timestamp: Date()),
                                 to: sessionId
                             )
-                            print("   ✅ \(isUpdate ? "Updated" : "Added") assistant message in store")
+                            print("   ✅ \(isUpdate ? "Updated" : "Added") assistant message in store\(assistantTools != nil ? " with tools: \(assistantTools!)" : "")")
                         } else {
                             print("   ⏭️ Skipped assistant message (duplicate, similarity: \(String(format: "%.2f", similarity)))")
                         }
@@ -341,10 +437,22 @@ struct NativeAppsView: View {
                                 }
                             }
                             if let assistantMsg = assistantMessage {
-                                // Always append if we determined it's new content
-                                claudeConversation.append(assistantMsg)
-                                scrollToBottomTrigger = UUID() // Trigger scroll
-                                print("   ✅ Appended assistant message to visible conversation")
+                                // Check if this message already exists in visible conversation to prevent duplicates
+                                let lastVisibleAssistantContent = claudeConversation.last(where: { $0.role == .assistant })?.content
+                                if lastVisibleAssistantContent != assistantMsg.content {
+                                    claudeConversation.append(assistantMsg)
+                                    scrollToBottomTrigger = UUID() // Trigger scroll
+                                    print("   ✅ Appended assistant message to visible conversation")
+                                } else {
+                                    print("   ⏭️ Skipped assistant message for visible (duplicate)")
+                                }
+                            }
+
+                            // Update lastResponse for quick display (use context.lastResponse or newContent)
+                            if !context.lastResponse.isEmpty {
+                                lastResponse = context.lastResponse
+                            } else if !newContent.isEmpty {
+                                lastResponse = newContent
                             }
 
                             print("   📺 Visible conversation count after: \(claudeConversation.count)")
@@ -387,6 +495,14 @@ struct NativeAppsView: View {
         .sheet(isPresented: $showingPersonaManager) {
             PersonaManagerView(suggestionService: suggestionService)
                 .frame(minWidth: 500, minHeight: 400)
+        }
+        .sheet(isPresented: $showSuggestionDebug) {
+            if let debugContext = suggestionDebugContext {
+                SuggestionDebugView(debugContext: debugContext)
+            }
+        }
+        .sheet(isPresented: $showHookMessagesInspector) {
+            HookMessagesInspectorView(webhookServer: webhookServer)
         }
         .themedBackground()
         // NOTE: Removed legacy .onChange handlers for webhookServer.latestClaudeContext
@@ -441,6 +557,7 @@ struct NativeAppsView: View {
                 print("   🗑️ Clearing conversation (All Sessions selected)")
                 claudeConversation = []
                 currentSessionId = nil
+                lastResponse = ""
             }
         }
         #if DEBUG
@@ -500,15 +617,30 @@ struct NativeAppsView: View {
             )
 
             // Webhook server status
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(webhookServerRunning ? Color.blue : Color.gray)
-                    .frame(width: 6, height: 6)
+            // Webhook server status with inspect button
+            Button(action: { showHookMessagesInspector = true }) {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(webhookServerRunning ? Color.blue : Color.gray)
+                        .frame(width: 6, height: 6)
 
-                Text("API: \(webhookServerRunning ? "8080" : "off")")
-                    .font(.system(size: 9))
-                    .foregroundColor(.secondary)
+                    Text("API: \(webhookServerRunning ? "8080" : "off")")
+                        .font(.system(size: 9))
+                        .foregroundColor(.secondary)
+
+                    // Badge showing message count
+                    if !webhookServer.hookMessages.isEmpty {
+                        Text("\(webhookServer.hookMessages.count)")
+                            .font(.system(size: 8, weight: .medium))
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.blue))
+                    }
+                }
             }
+            .buttonStyle(.plain)
+            .help("Inspect raw hook messages")
 
             // Actions
             HStack(spacing: 6) {
@@ -749,12 +881,12 @@ struct NativeAppsView: View {
     // MARK: - Command Execution Section
 
     /// Get the target session info for command execution
-    private var targetSessionInfo: (name: String, tty: String?, cwd: String?)? {
+    private var targetSessionInfo: (name: String, tty: String?, cwd: String?, terminalId: String?, tabId: String?)? {
         guard let activeSessionId = sessionOrganizer.activeSessionId,
               let session = sessionOrganizer.findSession(bySessionId: activeSessionId) else {
             return nil
         }
-        return (session.name, session.tty, session.cwd)
+        return (session.name, session.tty, session.cwd, session.terminalId, session.tabId)
     }
 
     private var commandExecutionSection: some View {
@@ -958,16 +1090,15 @@ struct NativeAppsView: View {
                 .help(monitor.isTerminalRunning ? "Send command (⏎)" : "Launch Terminal first")
             }
 
-            // Command output or error
+            // Command feedback
             if !commandOutput.isEmpty {
-                commandOutputView
+                successView(commandOutput)
+                    .transition(.opacity)
             }
 
             if let error = commandError {
-                Text(error)
-                    .font(.system(size: 11))
-                    .foregroundColor(.blue)
-                    .padding(.top, 4)
+                errorView(error)
+                    .transition(.opacity)
             }
         }
         .padding(16)
@@ -1054,11 +1185,98 @@ struct NativeAppsView: View {
                             conversationStore.clearConversation(for: sessionId)
                         }
                         claudeConversation.removeAll()
+                        lastResponse = ""
                     }
                     .font(.system(size: 10))
                     .buttonStyle(.borderless)
                 }
             }
+
+            // Session Details Row - show TTY, CWD, and Session ID
+            if let activeSessionId = sessionOrganizer.activeSessionId,
+               let session = sessionOrganizer.findSession(bySessionId: activeSessionId) {
+                HStack(spacing: 12) {
+                    // Session ID
+                    HStack(spacing: 4) {
+                        Image(systemName: "number")
+                            .font(.system(size: 9))
+                            .foregroundColor(.secondary)
+                        Text("Session:")
+                            .font(.system(size: 9))
+                            .foregroundColor(.secondary)
+                        Text(session.sessionId.prefix(8))
+                            .font(.system(size: 9, design: .monospaced))
+                            .foregroundColor(.blue)
+                            .textSelection(.enabled)
+                    }
+                    .help("Claude Code Session ID: \(session.sessionId)")
+
+                    // TTY
+                    if let tty = session.tty, !tty.isEmpty, tty != "not a tty" {
+                        HStack(spacing: 4) {
+                            Image(systemName: "terminal")
+                                .font(.system(size: 9))
+                                .foregroundColor(.secondary)
+                            Text("TTY:")
+                                .font(.system(size: 9))
+                                .foregroundColor(.secondary)
+                            Text(tty.replacingOccurrences(of: "/dev/", with: ""))
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundColor(.green)
+                                .textSelection(.enabled)
+                        }
+                        .help("Terminal device: \(tty)")
+                    }
+
+                    // Terminal Window and Tab IDs
+                    if let terminalId = session.terminalId, let tabId = session.tabId,
+                       !terminalId.isEmpty, !tabId.isEmpty, terminalId != "0", tabId != "0" {
+                        HStack(spacing: 4) {
+                            Image(systemName: "macwindow")
+                                .font(.system(size: 9))
+                                .foregroundColor(.secondary)
+                            Text("Terminal:")
+                                .font(.system(size: 9))
+                                .foregroundColor(.secondary)
+                            Text("\(terminalId):\(tabId)")
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundColor(.purple)
+                                .textSelection(.enabled)
+                        }
+                        .help("Terminal Window \(terminalId), Tab \(tabId)")
+                    }
+
+                    // CWD
+                    if let cwd = session.cwd, !cwd.isEmpty {
+                        HStack(spacing: 4) {
+                            Image(systemName: "folder")
+                                .font(.system(size: 9))
+                                .foregroundColor(.secondary)
+                            Text("Path:")
+                                .font(.system(size: 9))
+                                .foregroundColor(.secondary)
+                            Text(cwd.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundColor(.orange)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .textSelection(.enabled)
+                        }
+                        .help("Working directory: \(cwd)")
+                    }
+
+                    Spacer()
+                }
+                .padding(.horizontal, 4)
+                .padding(.vertical, 4)
+                .background(
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color.secondary.opacity(0.05))
+                )
+            }
+
+            // Last Response section (prominent display)
+            lastResponseSection
 
             // Conversation thread (hook mode - reliable)
             if claudeConversation.isEmpty {
@@ -1118,6 +1336,23 @@ struct NativeAppsView: View {
                         Text("AI Suggestion")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundColor(.secondary)
+
+                        // Debug button - always visible when there's conversation
+                        if !claudeConversation.isEmpty {
+                            Button(action: {
+                                print("🐜 Debug button pressed")
+                                let context = buildContextForSuggestion()
+                                print("🐜 Built context with \(context.messages.count) messages")
+                                suggestionDebugContext = suggestionService.buildDebugContext(from: context)
+                                print("🐜 Debug context built, showing sheet")
+                                showSuggestionDebug = true
+                            }) {
+                                Image(systemName: "ant")
+                                    .font(.system(size: 10))
+                            }
+                            .buttonStyle(.borderless)
+                            .help("Preview context sent to LLM")
+                        }
 
                         // Generate button - show when no suggestion and not generating
                         if !suggestionService.isGenerating && suggestionService.currentSuggestion.isEmpty && !claudeConversation.isEmpty {
@@ -1319,6 +1554,43 @@ struct NativeAppsView: View {
         .padding(.top, 12)
     }
 
+    /// Last Response section - extracted to reduce view complexity
+    @ViewBuilder
+    private var lastResponseSection: some View {
+        if !lastResponse.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Image(systemName: "bubble.left.fill")
+                        .foregroundColor(.purple)
+                        .font(.system(size: 10))
+                    Text("Last Response")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Text("\(lastResponse.count) chars")
+                        .font(.system(size: 9))
+                        .foregroundColor(.secondary.opacity(0.7))
+                }
+
+                Text(String(lastResponse.prefix(300)) + (lastResponse.count > 300 ? "..." : ""))
+                    .font(.system(size: 11))
+                    .foregroundColor(.primary)
+                    .lineLimit(4)
+                    .textSelection(.enabled)
+            }
+            .padding(10)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Color.purple.opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(Color.purple.opacity(0.2), lineWidth: 1)
+            )
+            .padding(.bottom, 8)
+        }
+    }
+
     private func claudeMessageView(_ message: ClaudeMessage) -> some View {
         HStack(alignment: .top, spacing: 8) {
             // Avatar
@@ -1332,14 +1604,43 @@ struct NativeAppsView: View {
                 )
 
             VStack(alignment: .leading, spacing: 4) {
-                // Role label
-                Text(message.role == .user ? "You" : "Claude")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(.secondary)
+                // Role label with tools badges
+                HStack(spacing: 6) {
+                    Text(message.role == .user ? "You" : "Claude")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundColor(.secondary)
+
+                    // Tool badges for assistant messages
+                    if message.role == .assistant, let tools = message.tools, !tools.isEmpty {
+                        HStack(spacing: 3) {
+                            ForEach(tools, id: \.self) { tool in
+                                HStack(spacing: 2) {
+                                    Image(systemName: toolIcon(for: tool))
+                                        .font(.system(size: 8))
+                                    Text(tool)
+                                        .font(.system(size: 9))
+                                }
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2)
+                                .background(toolColor(for: tool).opacity(0.15))
+                                .foregroundColor(toolColor(for: tool))
+                                .cornerRadius(4)
+                            }
+                        }
+                    }
+                }
 
                 // Content - render markdown for assistant, plain text for user
                 if message.role == .assistant {
-                    MarkdownView(markdown: message.content)
+                    if message.content.isEmpty, let tools = message.tools, !tools.isEmpty {
+                        // Show placeholder when only tools were used (no text content)
+                        Text("Used \(tools.joined(separator: ", "))")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                            .italic()
+                    } else {
+                        MarkdownView(markdown: message.content)
+                    }
                 } else {
                     Text(message.content)
                         .font(.system(size: 12))
@@ -1351,6 +1652,35 @@ struct NativeAppsView: View {
             Spacer()
         }
         .padding(.horizontal, 8)
+    }
+
+    /// Returns appropriate SF Symbol for a tool
+    private func toolIcon(for tool: String) -> String {
+        switch tool.lowercased() {
+        case "bash": return "terminal"
+        case "read": return "doc.text"
+        case "write": return "square.and.pencil"
+        case "edit": return "pencil"
+        case "grep": return "magnifyingglass"
+        case "glob": return "folder.badge.magnifyingglass"
+        case "websearch": return "globe"
+        case "webfetch": return "arrow.down.doc"
+        case "task": return "checklist"
+        default: return "wrench"
+        }
+    }
+
+    /// Returns appropriate color for a tool
+    private func toolColor(for tool: String) -> Color {
+        switch tool.lowercased() {
+        case "bash": return .orange
+        case "read": return .blue
+        case "write", "edit": return .green
+        case "grep", "glob": return .purple
+        case "websearch", "webfetch": return .cyan
+        case "task": return .indigo
+        default: return .gray
+        }
     }
 
     /// Streaming conversation view - shows real-time transcript entries
@@ -1437,34 +1767,30 @@ struct NativeAppsView: View {
         .padding(.vertical, 2)
     }
 
-    private var commandOutputView: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Output")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.secondary)
+    private func successView(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundColor(.green)
+                .font(.system(size: 12))
 
-                Spacer()
+            Text(message)
+                .font(.system(size: 11))
+                .foregroundColor(.secondary)
 
-                Button("Clear") {
-                    commandOutput = ""
-                }
-                .font(.system(size: 10))
-                .buttonStyle(.borderless)
+            Spacer()
+
+            Button("Dismiss") {
+                commandOutput = ""
             }
-
-            ScrollView {
-                Text(commandOutput)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundColor(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxHeight: 150)
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(Color(nsColor: .textBackgroundColor))
-            )
+            .font(.system(size: 10))
+            .buttonStyle(.borderless)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(Color.green.opacity(0.1))
+        )
     }
 
     private func errorView(_ message: String) -> some View {
@@ -1493,12 +1819,27 @@ struct NativeAppsView: View {
         )
     }
 
+    private func formatTerminalName(terminalId: String?, tabId: String?, tty: String?, cwd: String?) -> String {
+        if let win = terminalId, let tab = tabId {
+            return "Terminal Window \(win), Tab \(tab)"
+        }
+        if let cwd = cwd {
+            let folder = URL(fileURLWithPath: cwd).lastPathComponent
+            return "Terminal (\(folder))"
+        }
+        if let tty = tty {
+            return "Terminal (\(tty.replacingOccurrences(of: "/dev/", with: "")))"
+        }
+        return "Terminal"
+    }
+
     // MARK: - Actions
 
     private func executeCommand() {
         guard !commandInput.isEmpty else { return }
 
-        let command = commandInput
+        // Strip ANSI escape sequences (bracketed paste mode, etc.)
+        let command = stripANSIEscapeSequences(commandInput)
         commandInput = ""
         commandOutput = ""
         commandError = nil
@@ -1515,33 +1856,89 @@ struct NativeAppsView: View {
 
                     if hasTty || hasCwd {
                         print("🎯 Executing command in session: \(session.name)")
-                        print("   TTY: \(session.tty ?? "nil"), cwd: \(session.cwd ?? "nil")")
+                        print("   Terminal: \(session.terminalId ?? "?"):\(session.tabId ?? "?"), TTY: \(session.tty ?? "nil"), cwd: \(session.cwd ?? "nil")")
 
-                        let output = try await monitor.executeCommandInSession(
+                        let _ = try await monitor.executeCommandInSession(
                             command,
+                            terminalId: session.terminalId,
+                            tabId: session.tabId,
                             targetTty: session.tty,
                             fallbackCwd: session.cwd
                         )
 
                         await MainActor.run {
-                            commandOutput = output
+                            let friendlyName = formatTerminalName(
+                                terminalId: session.terminalId,
+                                tabId: session.tabId,
+                                tty: session.tty,
+                                cwd: session.cwd
+                            )
+                            withAnimation(.easeIn(duration: 0.2)) {
+                                commandOutput = "Command sent to \(friendlyName)"
+                            }
                             isExecutingCommand = false
+
+                            // Auto-dismiss after 2.5 seconds
+                            Task {
+                                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                                await MainActor.run {
+                                    if !commandOutput.isEmpty {
+                                        withAnimation(.easeOut(duration: 0.2)) {
+                                            commandOutput = ""
+                                        }
+                                    }
+                                }
+                            }
                         }
                         return
                     }
                 }
 
                 // No specific session or no TTY/cwd - execute in focused Terminal (legacy behavior)
-                let output = try await monitor.executeCommandAndWait(command)
+                let _ = try await monitor.executeCommandAndWait(command)
 
                 await MainActor.run {
-                    commandOutput = output.isEmpty ? "Command executed (no output)" : output
+                    withAnimation(.easeIn(duration: 0.2)) {
+                        commandOutput = "Command sent to Terminal"
+                    }
                     isExecutingCommand = false
+
+                    // Auto-dismiss after 2.5 seconds
+                    Task {
+                        try? await Task.sleep(nanoseconds: 2_500_000_000)
+                        await MainActor.run {
+                            if !commandOutput.isEmpty {
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    commandOutput = ""
+                                }
+                            }
+                        }
+                    }
                 }
             } catch {
+                let errorMessage = error.localizedDescription
                 await MainActor.run {
-                    commandError = error.localizedDescription
+                    commandError = errorMessage
                     isExecutingCommand = false
+                }
+
+                // Check if error is due to terminal not found (TTY or cwd-based)
+                if errorMessage.contains("targetTty is not defined") ||
+                   errorMessage.contains("No Terminal tab found with TTY") ||
+                   errorMessage.contains("TTY not found") ||
+                   errorMessage.contains("No Terminal window found for directory") {
+
+                    print("⚠️ Terminal not found during command execution, cleaning up orphaned sessions...")
+
+                    // Clean up sessions where terminal is gone
+                    Task {
+                        let cleanedCount = await SessionOrganizer.shared.cleanupInvalidTTYs(action: .markCompleted)
+                        if cleanedCount > 0 {
+                            await MainActor.run {
+                                commandError = "Terminal closed. Archived \(cleanedCount) session(s) (keeping last 10 messages, max 100KB)"
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1576,12 +1973,35 @@ struct NativeAppsView: View {
 
         do {
             let result = try await TerminalInspector.shared.focusTerminalTab(
+                terminalId: target.terminalId,
+                tabId: target.tabId,
                 tty: target.tty,
                 fallbackCwd: target.cwd
             )
             commandOutput = result
         } catch {
-            commandError = "Focus failed: \(error.localizedDescription)"
+            let errorMessage = error.localizedDescription
+            commandError = "Focus failed: \(errorMessage)"
+
+            // Check if error is due to terminal not found (TTY or cwd-based)
+            if errorMessage.contains("targetTty is not defined") ||
+               errorMessage.contains("No Terminal tab found with TTY") ||
+               errorMessage.contains("TTY not found") ||
+               errorMessage.contains("No Terminal window found for directory") {
+
+                print("⚠️ Terminal not found, cleaning up orphaned sessions...")
+
+                // Clean up sessions where terminal is gone
+                // Use .markCompleted to archive conversation with size limits
+                Task {
+                    let cleanedCount = await SessionOrganizer.shared.cleanupInvalidTTYs(action: .markCompleted)
+                    if cleanedCount > 0 {
+                        await MainActor.run {
+                            commandError = "Terminal closed. Archived \(cleanedCount) session(s) (keeping last 10 messages, max 100KB)"
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1606,6 +2026,8 @@ struct NativeAppsView: View {
             sessionId: currentSessionId ?? "manual",
             cwd: targetSessionInfo?.cwd,
             tty: targetSessionInfo?.tty,
+            terminalId: targetSessionInfo?.terminalId,
+            tabId: targetSessionInfo?.tabId,
             transcriptPath: nil,  // Not available for manual generation
             messages: messages,
             lastResponse: lastResponse,
@@ -1616,6 +2038,37 @@ struct NativeAppsView: View {
         )
 
         await suggestionService.analyzeAndSuggest(context: context)
+    }
+
+    /// Build context for suggestion (used by both generate and debug)
+    private func buildContextForSuggestion() -> ClaudeCodeContext {
+        // Build context from conversation
+        let messages: [[String: Any]] = claudeConversation.map { msg in
+            [
+                "message": [
+                    "role": msg.role == .user ? "user" : "assistant",
+                    "content": msg.content
+                ]
+            ]
+        }
+
+        // Get the last response for context
+        let lastResponse = claudeConversation.last(where: { $0.role == .assistant })?.content ?? ""
+
+        return ClaudeCodeContext(
+            sessionId: currentSessionId ?? "manual",
+            cwd: targetSessionInfo?.cwd,
+            tty: targetSessionInfo?.tty,
+            terminalId: targetSessionInfo?.terminalId,
+            tabId: targetSessionInfo?.tabId,
+            transcriptPath: nil,
+            messages: messages,
+            lastResponse: lastResponse,
+            toolCalls: [],
+            messageCount: claudeConversation.count,
+            stopReason: "manual",
+            timestamp: Date()
+        )
     }
 
     /// Sync visible conversation from persistent store
@@ -1646,6 +2099,24 @@ struct NativeAppsView: View {
         let bPrefix = String(b.prefix(prefixLen))
         let matchCount = zip(aPrefix, bPrefix).filter { $0 == $1 }.count
         return Double(matchCount) / Double(prefixLen)
+    }
+
+    /// Strips ANSI escape sequences from text (e.g., bracketed paste mode)
+    /// Removes patterns like \e[200~ and \e[201~ that appear when pasting into terminals
+    private func stripANSIEscapeSequences(_ text: String) -> String {
+        // Pattern matches ANSI escape sequences:
+        // \e[...~ or \x1b[...~ (ESC followed by [ and ending with ~)
+        // Also matches ESC sequences without brackets: \e...
+        let pattern = "\\x1B\\[[0-9;]*[a-zA-Z~]|\\x1B\\][^\\x07]*\\x07|\\x1B[^\\[]"
+
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
+            return text
+        }
+
+        let range = NSRange(text.startIndex..., in: text)
+        let cleaned = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "")
+
+        return cleaned
     }
 }
 
@@ -2018,6 +2489,303 @@ struct SessionSelectorMenu: View {
         }
         .menuStyle(.borderlessButton)
         .help(organizer.activeSessionId != nil ? "Filtering to: \(organizer.activeSessionId!)" : "Showing all sessions")
+    }
+}
+
+// MARK: - Hook Messages Inspector
+
+/// Debug view to inspect raw hook messages received by the webhook server
+struct HookMessagesInspectorView: View {
+    @ObservedObject var webhookServer: TerminalWebhookServer
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedMessage: HookMessage?
+    @State private var searchText = ""
+    @State private var filterEndpoint: String?
+
+    private var filteredMessages: [HookMessage] {
+        var messages = webhookServer.hookMessages
+
+        // Filter by endpoint
+        if let endpoint = filterEndpoint {
+            messages = messages.filter { $0.endpoint == endpoint }
+        }
+
+        // Filter by search text
+        if !searchText.isEmpty {
+            messages = messages.filter {
+                $0.endpoint.localizedCaseInsensitiveContains(searchText) ||
+                $0.processedSummary.localizedCaseInsensitiveContains(searchText) ||
+                $0.prettyJSON.localizedCaseInsensitiveContains(searchText)
+            }
+        }
+
+        return messages
+    }
+
+    private var uniqueEndpoints: [String] {
+        Array(Set(webhookServer.hookMessages.map { $0.endpoint })).sorted()
+    }
+
+    private var totalSizeBytes: Int {
+        webhookServer.hookMessages.reduce(0) { $0 + $1.dataSizeBytes }
+    }
+
+    private var totalSizeFormatted: String {
+        ByteCountFormatter.string(fromByteCount: Int64(totalSizeBytes), countStyle: .file)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Header
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Hook Messages Inspector")
+                        .font(.headline)
+                    Text("\(webhookServer.hookMessages.count) messages received • \(totalSizeFormatted)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+
+                Spacer()
+
+                // Filter menu
+                Menu {
+                    Button("All Endpoints") {
+                        filterEndpoint = nil
+                    }
+                    Divider()
+                    ForEach(uniqueEndpoints, id: \.self) { endpoint in
+                        Button(endpoint) {
+                            filterEndpoint = endpoint
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                        Text(filterEndpoint ?? "All")
+                            .font(.caption)
+                    }
+                }
+                .menuStyle(.borderlessButton)
+
+                Button("Clear All") {
+                    webhookServer.clearHookMessages()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("Done") {
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+            .padding()
+            .background(Color.primary.opacity(0.03))
+
+            // Search bar
+            HStack {
+                Image(systemName: "magnifyingglass")
+                    .foregroundColor(.secondary)
+                TextField("Search messages...", text: $searchText)
+                    .textFieldStyle(.plain)
+                if !searchText.isEmpty {
+                    Button(action: { searchText = "" }) {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(8)
+            .background(Color.primary.opacity(0.05))
+            .cornerRadius(8)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+
+            Divider()
+
+            // Content
+            HSplitView {
+                // Messages list
+                List(selection: $selectedMessage) {
+                    ForEach(filteredMessages) { message in
+                        HookMessageRow(message: message)
+                            .tag(message)
+                    }
+                }
+                .listStyle(.inset)
+                .frame(minWidth: 300)
+
+                // Detail view
+                if let message = selectedMessage {
+                    HookMessageDetailView(message: message)
+                        .frame(minWidth: 400)
+                } else {
+                    VStack {
+                        Image(systemName: "doc.text.magnifyingglass")
+                            .font(.system(size: 40))
+                            .foregroundColor(.secondary)
+                        Text("Select a message to inspect")
+                            .foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+        .frame(minWidth: 900, minHeight: 600)
+    }
+}
+
+/// Row view for a hook message in the list
+struct HookMessageRow: View {
+    let message: HookMessage
+
+    private var endpointColor: Color {
+        switch message.endpoint {
+        case "/api/claude/stop": return .orange
+        case "/api/claude/context": return .blue
+        case "/api/claude/session-start": return .green
+        case "/api/claude/session-end": return .red
+        case "/api/claude/tool": return .purple
+        default: return .gray
+        }
+    }
+
+    private var endpointIcon: String {
+        switch message.endpoint {
+        case "/api/claude/stop": return "stop.circle"
+        case "/api/claude/context": return "bubble.left.and.bubble.right"
+        case "/api/claude/session-start": return "play.circle"
+        case "/api/claude/session-end": return "xmark.circle"
+        case "/api/claude/tool": return "wrench.and.screwdriver"
+        default: return "questionmark.circle"
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: endpointIcon)
+                .foregroundColor(endpointColor)
+                .font(.system(size: 14))
+                .frame(width: 20)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(message.endpoint.replacingOccurrences(of: "/api/claude/", with: ""))
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundColor(endpointColor)
+
+                    Spacer()
+
+                    Text(message.formattedSize)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundColor(.orange)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(Color.orange.opacity(0.1))
+                        .cornerRadius(3)
+
+                    Text(message.timestamp, style: .time)
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                }
+
+                Text(message.processedSummary)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// Detail view showing full JSON of a hook message
+struct HookMessageDetailView: View {
+    let message: HookMessage
+    @State private var showCopied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Header
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(message.endpoint)
+                        .font(.system(size: 14, weight: .semibold, design: .monospaced))
+
+                    HStack(spacing: 8) {
+                        Text(message.timestamp.formatted(date: .abbreviated, time: .standard))
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+
+                        Text("•")
+                            .foregroundColor(.secondary)
+
+                        Text(message.formattedSize)
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundColor(.orange)
+                    }
+                }
+
+                Spacer()
+
+                // Copy button
+                Button(action: {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(message.prettyJSON, forType: .string)
+                    showCopied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+                        showCopied = false
+                    }
+                }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: showCopied ? "checkmark" : "doc.on.doc")
+                        Text(showCopied ? "Copied!" : "Copy JSON")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding()
+            .background(Color.primary.opacity(0.03))
+
+            Divider()
+
+            // Processed summary
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Processed Summary")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                Text(message.processedSummary)
+                    .font(.system(size: 12))
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.05))
+                    .cornerRadius(6)
+            }
+            .padding()
+
+            Divider()
+
+            // Raw JSON
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Raw Data (JSON)")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+
+                ScrollView {
+                    Text(message.prettyJSON)
+                        .font(.system(size: 11, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
+                .background(Color.primary.opacity(0.03))
+            }
+        }
     }
 }
 

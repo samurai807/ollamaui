@@ -288,12 +288,12 @@ class NativeAppMonitor: ObservableObject {
     /// - Parameter targetTty: The TTY device of the target session (e.g., /dev/ttys001)
     /// - Parameter fallbackCwd: Fallback working directory if TTY is not available
     /// - Returns: Success message
-    func executeCommandInSession(_ command: String, targetTty: String?, fallbackCwd: String?) async throws -> String {
+    func executeCommandInSession(_ command: String, terminalId: String? = nil, tabId: String? = nil, targetTty: String? = nil, fallbackCwd: String? = nil) async throws -> String {
         guard isTerminalRunning else {
             throw TerminalInspectorError.terminalNotRunning
         }
 
-        return try await terminalInspector.executeCommandInSession(command, targetTty: targetTty, fallbackCwd: fallbackCwd)
+        return try await terminalInspector.executeCommandInSession(command, terminalId: terminalId, tabId: tabId, targetTty: targetTty, fallbackCwd: fallbackCwd)
     }
 
     /// Execute multiple commands sequentially

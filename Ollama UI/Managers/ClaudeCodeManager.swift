@@ -541,6 +541,18 @@ extension ClaudeCodeManager {
 
             input=$(cat)
 
+            # Capture TTY using parent process (most accurate method)
+            # First try: Get TTY from parent process (the shell running Claude Code)
+            CURRENT_TTY=$(ps -p $PPID -o tty= 2>/dev/null | tr -d ' ')
+            # Fallback: Try tty command if ps failed
+            if [ -z "$CURRENT_TTY" ] || [ "$CURRENT_TTY" = "??" ]; then
+                CURRENT_TTY=$(tty 2>/dev/null || echo "")
+            fi
+            # Additional validation: clear TTY if it contains "not a tty"
+            if [[ "$CURRENT_TTY" == *"not a tty"* ]]; then
+                CURRENT_TTY=""
+            fi
+
             parse_field() {
                 echo "$input" | /usr/bin/python3 -c "
             import sys, json
@@ -555,6 +567,8 @@ extension ClaudeCodeManager {
             session_id=$(parse_field "session_id" "unknown")
             transcript_path=$(parse_field "transcript_path" "")
             cwd=$(parse_field "cwd" "$PWD")
+            # Use captured TTY (fallback to parsing from input if available)
+            tty=$(parse_field "tty" "$CURRENT_TTY")
             stop_hook_active=$(parse_field "stop_hook_active" "false")
 
             transcript_path_expanded=$(eval echo "$transcript_path")
@@ -619,6 +633,7 @@ extension ClaudeCodeManager {
 
             session_id = "$session_id"
             cwd = "$cwd"
+            tty = "$tty"
             transcript_data = '''$transcript_data'''
 
             try:
@@ -626,9 +641,17 @@ extension ClaudeCodeManager {
             except:
                 parsed_transcript = {"messages": [], "last_response": "", "tool_calls": []}
 
+            # Validate and sanitize TTY value
+            # Only pass valid TTY paths (e.g., /dev/ttys001 or ttys001)
+            # Filter out empty strings, "not a tty", "??", etc.
+            valid_tty = None
+            if tty and tty.strip() and tty != "not a tty" and tty != "??":
+                valid_tty = tty
+
             payload = {
                 "session_id": session_id,
                 "cwd": cwd,
+                "tty": valid_tty,
                 "timestamp": datetime.utcnow().isoformat() + "Z",
                 "messages": parsed_transcript.get("messages", []),
                 "last_response": parsed_transcript.get("last_response", ""),

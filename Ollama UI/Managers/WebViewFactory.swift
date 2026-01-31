@@ -88,6 +88,11 @@ final class WebViewFactory {
         // Set a reasonable user agent for better compatibility
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
 
+        // Enable Web Inspector (macOS 13.3+)
+        if #available(macOS 13.3, *) {
+            webView.isInspectable = true
+        }
+
         return webView
     }
 

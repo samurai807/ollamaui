@@ -1,20 +1,12 @@
 #!/bin/bash
 #
-# Claude Code Full Context Hook for Ollama UI
+# Claude Code Full Context Hook for Ollama UI - FIXED VERSION
 #
 # This hook captures the FULL conversation context from Claude Code
 # and sends it to the native app via webhook.
 #
-# Data sent:
-# - session_id: Unique session identifier
-# - transcript: Full conversation history (JSONL parsed to array)
-# - cwd: Current working directory
-# - last_response: The most recent Claude response
-# - tool_calls: All tool calls from this session
-# - stop_reason: Why Claude stopped
-#
 
-# Configuration - can be overridden via environment variables
+# Configuration
 OLLAMA_UI_PORT="${OLLAMA_UI_WEBHOOK_PORT:-8080}"
 OLLAMA_UI_HOST="${OLLAMA_UI_WEBHOOK_HOST:-localhost}"
 ENDPOINT="${OLLAMA_UI_ENDPOINT:-/api/claude/context}"
@@ -22,7 +14,13 @@ ENDPOINT="${OLLAMA_UI_ENDPOINT:-/api/claude/context}"
 # Read hook input from stdin (JSON)
 input=$(cat)
 
-# Parse JSON fields using Python (more reliable than jq for complex data)
+# Capture TTY
+CURRENT_TTY=$(ps -p $PPID -o tty= 2>/dev/null | tr -d ' ')
+if [ -z "$CURRENT_TTY" ] || [ "$CURRENT_TTY" = "??" ]; then
+    CURRENT_TTY=$(tty 2>/dev/null || echo "not a tty")
+fi
+
+# Parse JSON fields
 parse_field() {
     echo "$input" | /usr/bin/python3 -c "
 import sys, json
@@ -38,7 +36,46 @@ except Exception as e:
 session_id=$(parse_field "session_id" "unknown")
 transcript_path=$(parse_field "transcript_path" "")
 cwd=$(parse_field "cwd" "$PWD")
+tty=$(parse_field "tty" "$CURRENT_TTY")
 stop_hook_active=$(parse_field "stop_hook_active" "false")
+
+# Capture Terminal window and tab indices
+TERMINAL_ID=""
+TAB_ID=""
+
+if command -v osascript &> /dev/null && [[ "$tty" != "not a tty" ]] && [[ -n "$tty" ]]; then
+    TERMINAL_INFO=$(osascript 2>/dev/null << APPLESCRIPT
+tell application "Terminal"
+    set targetTTY to "$tty"
+    set targetTTYShort to do shell script "echo '$tty' | sed 's|/dev/||'"
+    set windowNum to 0
+    set tabNum to 0
+
+    repeat with w from 1 to count of windows
+        set winTabs to tabs of window w
+        repeat with t from 1 to count of winTabs
+            try
+                set tabTTY to tty of item t of winTabs
+                if tabTTY is targetTTY or tabTTY is targetTTYShort or ("/dev/" & tabTTY) is targetTTY then
+                    set windowNum to w
+                    set tabNum to t
+                    exit repeat
+                end if
+            end try
+        end repeat
+        if windowNum > 0 then exit repeat
+    end repeat
+
+    return (windowNum as string) & ":" & (tabNum as string)
+end tell
+APPLESCRIPT
+)
+
+    if [[ "$TERMINAL_INFO" =~ ^([0-9]+):([0-9]+)$ ]]; then
+        TERMINAL_ID="${BASH_REMATCH[1]}"
+        TAB_ID="${BASH_REMATCH[2]}"
+    fi
+fi
 
 # Expand tilde in transcript path
 transcript_path_expanded=$(eval echo "$transcript_path")
@@ -49,18 +86,23 @@ if [ "$stop_hook_active" = "true" ] || [ "$stop_hook_active" = "True" ]; then
     exit 0
 fi
 
-# Read and parse the transcript file
-read_transcript() {
-    if [ -f "$transcript_path_expanded" ]; then
-        # Read JSONL file and convert to JSON array
-        /usr/bin/python3 << 'PYTHON_SCRIPT'
+# FIXED: Build the full payload using a safer method
+# Write transcript data to temp file and read it in Python
+temp_transcript_data=$(mktemp)
+trap "rm -f $temp_transcript_data" EXIT
+
+# Export for Python script
+export TRANSCRIPT_PATH="$transcript_path_expanded"
+
+# Read and parse the transcript file - output to temp file
+/usr/bin/python3 << 'PYTHON_SCRIPT' > "$temp_transcript_data"
 import sys
 import json
 import os
 
 transcript_path = os.environ.get('TRANSCRIPT_PATH', '')
 if not transcript_path or not os.path.exists(transcript_path):
-    print('[]')
+    print(json.dumps({'messages': [], 'last_response': '', 'tool_calls': [], 'message_count': 0}))
     sys.exit(0)
 
 messages = []
@@ -108,36 +150,47 @@ try:
 except Exception as e:
     print(json.dumps({'error': str(e), 'messages': [], 'last_response': '', 'tool_calls': []}))
 PYTHON_SCRIPT
-    else
-        echo '{"messages": [], "last_response": "", "tool_calls": [], "error": "Transcript not found"}'
-    fi
-}
 
-# Export for Python script
-export TRANSCRIPT_PATH="$transcript_path_expanded"
+# Now build the final payload, reading from the temp file
+export SESSION_ID="$session_id"
+export CWD="$cwd"
+export TTY="$tty"
+export TERMINAL_ID="$TERMINAL_ID"
+export TAB_ID="$TAB_ID"
+export TEMP_TRANSCRIPT_DATA="$temp_transcript_data"
 
-# Get transcript data
-transcript_data=$(read_transcript)
-
-# Build the full payload
-payload=$(/usr/bin/python3 << PYTHON_PAYLOAD
+payload=$(/usr/bin/python3 << 'PYTHON_PAYLOAD'
 import json
 import sys
 import os
 from datetime import datetime
 
-session_id = "$session_id"
-cwd = "$cwd"
-transcript_data = '''$transcript_data'''
+session_id = os.environ.get('SESSION_ID', 'unknown')
+cwd = os.environ.get('CWD', '')
+tty = os.environ.get('TTY', '')
+terminal_id = os.environ.get('TERMINAL_ID', '')
+tab_id = os.environ.get('TAB_ID', '')
+temp_file = os.environ.get('TEMP_TRANSCRIPT_DATA', '')
 
+# Read transcript data from temp file
 try:
-    parsed_transcript = json.loads(transcript_data)
-except:
-    parsed_transcript = {"messages": [], "last_response": "", "tool_calls": []}
+    with open(temp_file, 'r') as f:
+        parsed_transcript = json.load(f)
+except Exception as e:
+    print(f"ERROR: Failed to read transcript data: {e}", file=sys.stderr)
+    parsed_transcript = {"messages": [], "last_response": "", "tool_calls": [], "message_count": 0}
+
+# Validate and sanitize TTY value
+valid_tty = None
+if tty and tty.strip() and tty != "not a tty" and tty != "??":
+    valid_tty = tty
 
 payload = {
     "session_id": session_id,
     "cwd": cwd,
+    "tty": valid_tty,
+    "terminal_id": terminal_id if terminal_id else None,
+    "tab_id": tab_id if tab_id else None,
     "timestamp": datetime.utcnow().isoformat() + "Z",
     "messages": parsed_transcript.get("messages", []),
     "last_response": parsed_transcript.get("last_response", ""),

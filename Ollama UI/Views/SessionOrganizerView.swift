@@ -16,6 +16,8 @@ struct SessionOrganizerView: View {
     @State private var addingWorkspaceToDomain: UUID?
     @State private var newItemName = ""
     @State private var editingSession: ClaudeSessionInfo?
+    @State private var isCleaningUp = false
+    @State private var lastCleanupTime: Date?
 
     /// Total session count across all domains and unassigned
     private var totalSessionCount: Int {
@@ -43,7 +45,70 @@ struct SessionOrganizerView: View {
                         .background(Capsule().fill(Color.blue))
                 }
 
+                // Cleanup indicator
+                if isCleaningUp {
+                    ProgressView()
+                        .scaleEffect(0.5)
+                        .frame(width: 12, height: 12)
+                        .help("Archiving inactive sessions...")
+                }
+
                 Spacer()
+
+                // Manual cleanup menu
+                Menu {
+                    Button(action: {
+                        Task {
+                            isCleaningUp = true
+                            let archivedCount = await organizer.cleanupInvalidTTYs(action: .markCompleted)
+                            isCleaningUp = false
+                            lastCleanupTime = Date()
+
+                            if archivedCount > 0 {
+                                print("✅ Manually archived \(archivedCount) inactive sessions")
+                            } else {
+                                print("✅ All sessions have active terminals")
+                            }
+                        }
+                    }) {
+                        Label("Archive Inactive Sessions", systemImage: "archivebox")
+                    }
+
+                    Button(role: .destructive, action: {
+                        Task {
+                            isCleaningUp = true
+                            let deletedCount = await organizer.cleanupInvalidTTYs(action: .remove)
+                            isCleaningUp = false
+                            lastCleanupTime = Date()
+
+                            if deletedCount > 0 {
+                                print("✅ Deleted \(deletedCount) inactive sessions and files")
+                            } else {
+                                print("✅ All sessions have active terminals")
+                            }
+                        }
+                    }) {
+                        Label("Delete Inactive Sessions", systemImage: "trash")
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive, action: {
+                        isCleaningUp = true
+                        let deletedCount = organizer.deleteCompletedSessions()
+                        isCleaningUp = false
+                        lastCleanupTime = Date()
+                    }) {
+                        Label("Delete All Completed (Gray)", systemImage: "trash.fill")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 10))
+                        .foregroundColor(.secondary)
+                }
+                .menuStyle(.borderlessButton)
+                .help("Cleanup inactive sessions")
+                .disabled(isCleaningUp)
 
                 // Add domain button
                 Button(action: { isAddingDomain = true }) {
@@ -130,6 +195,29 @@ struct SessionOrganizerView: View {
             }
             // Auto-expand Unassigned if it has sessions
             // (handled by UnassignedSessionsSection's internal @State)
+
+            // Automatically clean up sessions with invalid TTYs (archive inactive sessions)
+            // Throttle: only run if it's been more than 5 minutes since last cleanup
+            let shouldRunCleanup: Bool
+            if let lastCleanup = lastCleanupTime {
+                let timeSinceLastCleanup = Date().timeIntervalSince(lastCleanup)
+                shouldRunCleanup = timeSinceLastCleanup > 300 // 5 minutes
+            } else {
+                shouldRunCleanup = true // First time
+            }
+
+            if shouldRunCleanup {
+                Task {
+                    isCleaningUp = true
+                    let archivedCount = await organizer.cleanupInvalidTTYs(action: .markCompleted)
+                    isCleaningUp = false
+                    lastCleanupTime = Date()
+
+                    if archivedCount > 0 {
+                        print("✅ Archived \(archivedCount) inactive sessions")
+                    }
+                }
+            }
         }
     }
 
@@ -444,8 +532,9 @@ struct SessionRow: View {
         conversationStore.getSummary(for: session.sessionId)
     }
 
-    private var relativeTime: String? {
-        guard let date = summary.lastActivity else { return nil }
+    private var relativeTime: String {
+        // Use session.lastActive (more accurate, updated when context arrives)
+        let date = session.lastActive
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .abbreviated
         return formatter.localizedString(for: date, relativeTo: Date())
@@ -496,12 +585,10 @@ struct SessionRow: View {
                             .font(.system(size: 9, design: .monospaced))
                             .foregroundColor(.secondary)
 
-                        // Last activity time
-                        if let time = relativeTime {
-                            Text("• \(time)")
-                                .font(.system(size: 8))
-                                .foregroundColor(.secondary.opacity(0.7))
-                        }
+                        // Last activity time (always show)
+                        Text("• \(relativeTime)")
+                            .font(.system(size: 8))
+                            .foregroundColor(.secondary.opacity(0.7))
                     }
                 }
 

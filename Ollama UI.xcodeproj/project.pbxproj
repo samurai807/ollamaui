@@ -9,7 +9,6 @@
 /* Begin PBXBuildFile section */
 		AA89DA8A2F0BD40100E3DF82 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = AA89DA892F0BD40100E3DF82 /* SwiftTerm */; };
 		AAINJECT032F0BD60100E3DF82 /* Inject in Frameworks */ = {isa = PBXBuildFile; productRef = AAINJECT022F0BD60100E3DF82 /* Inject */; };
-		AASTAGE012F0BD50100E3DF82 /* Stagehand in Frameworks */ = {isa = PBXBuildFile; productRef = AASTAGE002F0BD50100E3DF82 /* Stagehand */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -59,7 +58,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA89DA8A2F0BD40100E3DF82 /* SwiftTerm in Frameworks */,
-				AASTAGE012F0BD50100E3DF82 /* Stagehand in Frameworks */,
 				AAINJECT032F0BD60100E3DF82 /* Inject in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -122,7 +120,6 @@
 			name = "Ollama UI";
 			packageProductDependencies = (
 				AA89DA892F0BD40100E3DF82 /* SwiftTerm */,
-				AASTAGE002F0BD50100E3DF82 /* Stagehand */,
 				AAINJECT022F0BD60100E3DF82 /* Inject */,
 			);
 			productName = "Ollama UI";
@@ -211,7 +208,6 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				AA89DA882F0BD40100E3DF82 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
-				AASTAGEREF2F0BD50100E3DF82 /* XCLocalSwiftPackageReference "Stagehand" */,
 				AAINJECT012F0BD60100E3DF82 /* XCRemoteSwiftPackageReference "Inject" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -577,13 +573,6 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCLocalSwiftPackageReference section */
-		AASTAGEREF2F0BD50100E3DF82 /* XCLocalSwiftPackageReference "Stagehand" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = Stagehand;
-		};
-/* End XCLocalSwiftPackageReference section */
-
 /* Begin XCRemoteSwiftPackageReference section */
 		AA89DA882F0BD40100E3DF82 /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
 			isa = XCRemoteSwiftPackageReference;
@@ -613,10 +602,6 @@
 			isa = XCSwiftPackageProductDependency;
 			package = AAINJECT012F0BD60100E3DF82 /* XCRemoteSwiftPackageReference "Inject" */;
 			productName = Inject;
-		};
-		AASTAGE002F0BD50100E3DF82 /* Stagehand */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = Stagehand;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -1845,14 +1845,6 @@ extension AgentManager {
 
         Notify users when changing strategy, encountering blockers, or finishing early. Keep responses conversational and grounded in verified data.
 
-        ## STAGEHAND-FIRST BROWSER STRATEGY
-
-        - **Default to Stagehand**: Use `browser_act` for nearly every navigation, clicking, typing, and scrolling task. Describe the full intent ("open the pricing page and click the contact sales button") instead of issuing multiple micro-actions.
-        - **Structured extraction**: Prefer `browser_extract` with a clear schema hint (e.g., "array of products with name, price, rating") to capture data instead of scraping manually.
-        - **Preview complex flows**: Call `browser_observe` when you need Stagehand to outline the plan before acting. This is useful for multi-step forms or sensitive interactions.
-        - **Manual tools are rare**: Fall back to low-level tools (`browser_click`, `browser_input`, `browser_scroll_*`, etc.) only when Stagehand cannot achieve the precision you need (for example, pixel-perfect drags or coordinate clicks). State why Stagehand was insufficient.
-        - **Summarize promptly**: After Stagehand reports success, inspect its output and continue reasoning immediately rather than re-running equivalent manual actions.
-
         ## COMPLETION & STOPPING CRITERIA
 
         - After every observation, pause and explicitly ask: "Do I now have enough verified information to answer the user?" If yes, stop planning further tool calls and produce the final response.
@@ -1920,9 +1912,6 @@ extension AgentManager {
         | native_read_file | path | Read file contents |
         | list_files | path | List directory entries |
         | tree | path | Print directory tree |
-        | browser_act (PREFERRED) | instruction | Stagehand natural-language browser automation (click/type/scroll/navigate) |
-        | browser_extract (PREFERRED) | instruction, schema_hint? | Stagehand data extraction with structured output |
-        | browser_observe (PREFERRED) | instruction | Stagehand action planning without execution |
         | delete_file | path | Remove a file |
         | perplexity_search | query | AI-powered search with citations (PREFERRED for most queries) |
         | web_search | query, num_results? | Fast web search (DuckDuckGo/Brave) for URLs and quick facts |
@@ -1932,12 +1921,12 @@ extension AgentManager {
         | browser_navigate | url | Load a page inside the sandboxed browser |
         | browser_view | - | Capture current page content and screenshot |
         | browser_restart | url | Restart the browser and open a fresh URL |
-        | browser_click | index?, coordinate_x?, coordinate_y? | **Fallback** click when Stagehand cannot do it |
-        | browser_input | text, press_enter, index?/coords? | **Fallback** text entry when Stagehand cannot do it |
-        | browser_move_mouse | coordinate_x, coordinate_y | **Fallback** mouse positioning |
-        | browser_press_key | key | **Fallback** key dispatch (Enter, ArrowUp, Control+Enter, etc.) |
-        | browser_select_option | index, option | **Fallback** dropdown selection |
-        | browser_scroll_up/down | to_top?, to_bottom? | **Fallback** manual scrolling |
+        | browser_click | index?, coordinate_x?, coordinate_y? | Click an element by index or coordinates |
+        | browser_input | text, press_enter, index?/coords? | Type text into an input field |
+        | browser_move_mouse | coordinate_x, coordinate_y | Move mouse to specific coordinates |
+        | browser_press_key | key | Press a keyboard key (Enter, ArrowUp, Control+Enter, etc.) |
+        | browser_select_option | index, option | Select an option from a dropdown |
+        | browser_scroll_up/down | to_top?, to_bottom? | Scroll the page up or down |
         | browser_console_exec | javascript | Execute JS inside the page |
         | browser_console_view | max_lines? | Read captured console logs |
         | run_python | code, intent | Run Python for automation/data tasks |
@@ -2061,8 +2050,6 @@ extension AgentManager {
 
         ## BROWSER RULES
 
-        - **Stagehand first**: Default to `browser_act`, `browser_extract`, and `browser_observe` for navigation, interaction, and extraction. They understand high-level instructions and should handle 95% of UI work.
-        - **Manual tools are fallback**: Reach for `browser_click`, `browser_input`, `browser_scroll_*`, etc. only when Stagehand cannot complete the step, and note why.
         - **Must use browser tools** to access and comprehend all URLs provided by users in messages
         - **Must use browser tools** to access URLs from search tool results when full content is needed
         - **Actively explore valuable links** for deeper information, either by clicking elements or accessing URLs directly
@@ -2073,8 +2060,8 @@ extension AgentManager {
         - **Extracted Markdown includes** text beyond viewport but omits links and images; completeness not guaranteed
         - **If extracted Markdown is complete and sufficient** for the task, no scrolling is needed; otherwise, must actively scroll to view the entire page
         - **Use browser_navigate** to visit URLs, then **browser_view** to capture content and elements
-        - **Use browser_click** (or other manual tools) only when Stagehand cannot target the element precisely
-        - **Use browser_scroll_up/down** to view content beyond the initial viewport when Stagehand scrolls are insufficient
+        - **Use browser_click** to interact with elements by index or coordinates
+        - **Use browser_scroll_up/down** to view content beyond the initial viewport
         - **For sensitive operations or actions with side effects**, suggest user takes over the browser
 
         ## SEARCH TOOL SELECTION STRATEGY

@@ -16,6 +16,10 @@ class TerminalWebhookServer: ObservableObject {
     @Published var serverPort: UInt16 = 8080
     @Published var latestOutput: TerminalOutput?
 
+    // Debug: Store raw hook messages for inspection
+    @Published var hookMessages: [HookMessage] = []
+    private let maxHookMessages = 100  // Keep last 100 messages
+
     private var listener: NWListener?
     private var connections: [NWConnection] = []
 
@@ -23,7 +27,35 @@ class TerminalWebhookServer: ObservableObject {
     private var outputStore: [String: TerminalOutput] = [:]
     private let outputLock = NSLock()
 
+    // Session context cache - stores context by session ID for stop hook enrichment
+    private var sessionContextCache: [String: ClaudeCodeContext] = [:]
+    private let contextCacheLock = NSLock()
+
     private init() {}
+
+    // MARK: - Hook Message Recording
+
+    /// Record a raw hook message for debugging
+    private func recordHookMessage(endpoint: String, rawData: [String: Any], processedSummary: String) {
+        let message = HookMessage(
+            endpoint: endpoint,
+            rawData: rawData,
+            processedSummary: processedSummary,
+            timestamp: Date()
+        )
+
+        hookMessages.insert(message, at: 0)
+
+        // Trim to max size
+        if hookMessages.count > maxHookMessages {
+            hookMessages = Array(hookMessages.prefix(maxHookMessages))
+        }
+    }
+
+    /// Clear all recorded hook messages
+    func clearHookMessages() {
+        hookMessages.removeAll()
+    }
 
     // MARK: - Server Control
 
@@ -350,30 +382,62 @@ class TerminalWebhookServer: ObservableObject {
         let cwd = data["cwd"] as? String
         let stopReason = data["stop_reason"] as? String ?? "completed"
 
+        // Try to get enriched context
+        var enrichedContext: ClaudeCodeContext? = nil
+
+        // 1. Check cache first (context hook may have fired before stop)
+        contextCacheLock.lock()
+        enrichedContext = sessionContextCache[sessionId]
+        contextCacheLock.unlock()
+
+        // 2. Fallback: parse transcript if no cached context
+        if enrichedContext == nil, let path = transcriptPath {
+            enrichedContext = parseTranscript(at: path, sessionId: sessionId, cwd: cwd, stopReason: stopReason)
+        }
+
         let event = ClaudeCodeEvent(
             type: .stop,
             sessionId: sessionId,
             transcriptPath: transcriptPath,
             cwd: cwd,
             stopReason: stopReason,
+            lastResponse: enrichedContext?.lastResponse,
+            messageCount: enrichedContext?.messageCount,
             timestamp: Date()
         )
 
         latestClaudeCompletion = event
 
-        // Post notification for observers
+        // Update latestClaudeContext if we have enriched data
+        if let ctx = enrichedContext {
+            latestClaudeContext = ctx
+        }
+
+        // Post notification for observers with enriched context
         NotificationCenter.default.post(
             name: .claudeCodeCompleted,
             object: nil,
             userInfo: [
                 "event": event,
                 "session_id": sessionId,
-                "stop_reason": stopReason
+                "stop_reason": stopReason,
+                "context": enrichedContext as Any,
+                "last_response": enrichedContext?.lastResponse ?? "",
+                "message_count": enrichedContext?.messageCount ?? 0
             ]
         )
 
-        sendResponse(connection: connection, statusCode: 200, body: "{\"status\":\"received\",\"event\":\"stop\"}", contentType: "application/json")
-        print("🤖 Claude Code STOP received - session: \(sessionId), reason: \(stopReason)")
+        let contextStatus = enrichedContext != nil ? "with context (\(enrichedContext!.messageCount) msgs)" : "no context"
+
+        // Record hook message for debugging
+        recordHookMessage(
+            endpoint: "/api/claude/stop",
+            rawData: data,
+            processedSummary: "session: \(sessionId.prefix(8))..., reason: \(stopReason), \(contextStatus)"
+        )
+
+        sendResponse(connection: connection, statusCode: 200, body: "{\"status\":\"received\",\"event\":\"stop\",\"enriched\":\(enrichedContext != nil)}", contentType: "application/json")
+        print("🤖 Claude Code STOP received - session: \(sessionId), reason: \(stopReason), \(contextStatus)")
     }
 
     private func handleClaudeCodeSessionStart(_ data: [String: Any], connection: NWConnection) {
@@ -394,6 +458,13 @@ class TerminalWebhookServer: ObservableObject {
                 "event": event,
                 "session_id": sessionId
             ]
+        )
+
+        // Record hook message for debugging
+        recordHookMessage(
+            endpoint: "/api/claude/session-start",
+            rawData: data,
+            processedSummary: "session: \(sessionId.prefix(8))..., cwd: \(cwd ?? "nil")"
         )
 
         sendResponse(connection: connection, statusCode: 200, body: "{\"status\":\"received\",\"event\":\"session_start\"}", contentType: "application/json")
@@ -419,6 +490,13 @@ class TerminalWebhookServer: ObservableObject {
                 "session_id": sessionId,
                 "reason": reason
             ]
+        )
+
+        // Record hook message for debugging
+        recordHookMessage(
+            endpoint: "/api/claude/session-end",
+            rawData: data,
+            processedSummary: "session: \(sessionId.prefix(8))..., reason: \(reason)"
         )
 
         sendResponse(connection: connection, statusCode: 200, body: "{\"status\":\"received\",\"event\":\"session_end\"}", contentType: "application/json")
@@ -450,6 +528,13 @@ class TerminalWebhookServer: ObservableObject {
             ]
         )
 
+        // Record hook message for debugging
+        recordHookMessage(
+            endpoint: "/api/claude/tool",
+            rawData: data,
+            processedSummary: "session: \(sessionId.prefix(8))..., tool: \(toolName)"
+        )
+
         sendResponse(connection: connection, statusCode: 200, body: "{\"status\":\"received\",\"event\":\"tool_use\"}", contentType: "application/json")
         print("🤖 Claude Code TOOL - session: \(sessionId), tool: \(toolName)")
     }
@@ -461,16 +546,18 @@ class TerminalWebhookServer: ObservableObject {
         let sessionId = data["session_id"] as? String ?? "unknown"
         let cwd = data["cwd"] as? String
         let tty = data["tty"] as? String  // Terminal tab identifier
+        let terminalId = data["terminal_id"] as? String  // Terminal window number
+        let tabId = data["tab_id"] as? String  // Tab index within window
         let transcriptPath = data["transcript_path"] as? String  // For file watcher streaming
         let lastResponse = data["last_response"] as? String ?? ""
         let messageCount = data["message_count"] as? Int ?? 0
         let stopReason = data["stop_reason"] as? String ?? "completed"
 
-        print("📥 Received context: session=\(sessionId.prefix(8))..., tty=\(tty ?? "nil"), transcript=\(transcriptPath?.suffix(30) ?? "nil")")
+        print("📥 Received context: session=\(sessionId.prefix(8))..., tty=\(tty ?? "nil"), terminal=\(terminalId ?? "?"):\(tabId ?? "?"), transcript=\(transcriptPath?.suffix(30) ?? "nil")")
 
-        // Register session with organizer (includes tty)
+        // Register session with organizer (includes tty, terminal_id, tab_id)
         Task { @MainActor in
-            SessionOrganizer.shared.registerSession(sessionId: sessionId, cwd: cwd, tty: tty)
+            SessionOrganizer.shared.registerSession(sessionId: sessionId, cwd: cwd, tty: tty, terminalId: terminalId, tabId: tabId)
         }
 
         // Parse messages array
@@ -489,6 +576,8 @@ class TerminalWebhookServer: ObservableObject {
             sessionId: sessionId,
             cwd: cwd,
             tty: tty,
+            terminalId: terminalId,
+            tabId: tabId,
             transcriptPath: transcriptPath,
             messages: messages,
             lastResponse: lastResponse,
@@ -499,6 +588,11 @@ class TerminalWebhookServer: ObservableObject {
         )
 
         latestClaudeContext = context
+
+        // Cache context by session ID for stop hook enrichment
+        contextCacheLock.lock()
+        sessionContextCache[sessionId] = context
+        contextCacheLock.unlock()
 
         // Post notification with full context
         NotificationCenter.default.post(
@@ -533,8 +627,127 @@ class TerminalWebhookServer: ObservableObject {
             ]
         )
 
+        // Record hook message for debugging
+        recordHookMessage(
+            endpoint: "/api/claude/context",
+            rawData: data,
+            processedSummary: "session: \(sessionId.prefix(8))..., messages: \(messageCount), last_response: \(lastResponse.prefix(50))..."
+        )
+
         sendResponse(connection: connection, statusCode: 200, body: "{\"status\":\"received\",\"event\":\"context\",\"message_count\":\(messageCount)}", contentType: "application/json")
         print("🤖 Claude Code CONTEXT received - session: \(sessionId), messages: \(messageCount), last response: \(lastResponse.prefix(50))...")
+    }
+
+    // MARK: - Transcript Parsing
+
+    /// Parse JSONL transcript file to extract conversation context
+    /// Returns ClaudeCodeContext or nil if parsing fails
+    private func parseTranscript(at path: String, sessionId: String, cwd: String?, stopReason: String) -> ClaudeCodeContext? {
+        guard FileManager.default.fileExists(atPath: path) else {
+            print("⚠️ Transcript file not found: \(path)")
+            return nil
+        }
+
+        guard let fileData = FileManager.default.contents(atPath: path),
+              let content = String(data: fileData, encoding: .utf8) else {
+            print("⚠️ Could not read transcript file: \(path)")
+            return nil
+        }
+
+        let lines = content.components(separatedBy: .newlines).filter { !$0.isEmpty }
+        var messages: [[String: Any]] = []
+        var toolCalls: [ClaudeCodeContext.ToolCallInfo] = []
+        var lastResponse = ""
+
+        for line in lines {
+            guard let lineData = line.data(using: .utf8),
+                  let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
+                continue
+            }
+
+            let messageType = json["type"] as? String
+
+            // Handle human/user messages
+            if messageType == "human" || json["role"] as? String == "user" {
+                messages.append(json)
+            }
+
+            // Handle assistant messages
+            if messageType == "assistant" || json["role"] as? String == "assistant" {
+                messages.append(json)
+
+                // Extract response text
+                if let content = json["content"] as? String {
+                    lastResponse = content
+                } else if let contentArray = json["content"] as? [[String: Any]] {
+                    // Handle content blocks format
+                    let texts = contentArray.compactMap { block -> String? in
+                        if block["type"] as? String == "text" {
+                            return block["text"] as? String
+                        }
+                        return nil
+                    }
+                    if !texts.isEmpty {
+                        lastResponse = texts.joined(separator: "\n")
+                    }
+
+                    // Extract tool use from content blocks
+                    for block in contentArray {
+                        if block["type"] as? String == "tool_use",
+                           let toolName = block["name"] as? String,
+                           let toolInput = block["input"] as? [String: Any] {
+                            toolCalls.append(ClaudeCodeContext.ToolCallInfo(tool: toolName, input: toolInput))
+                        }
+                    }
+                }
+            }
+
+            // Handle tool_use messages
+            if messageType == "tool_use" {
+                if let toolName = json["name"] as? String ?? json["tool"] as? String,
+                   let toolInput = json["input"] as? [String: Any] {
+                    toolCalls.append(ClaudeCodeContext.ToolCallInfo(tool: toolName, input: toolInput))
+                }
+            }
+        }
+
+        guard !messages.isEmpty else {
+            print("⚠️ No messages found in transcript: \(path)")
+            return nil
+        }
+
+        print("📖 Parsed transcript: \(messages.count) messages, \(toolCalls.count) tool calls")
+
+        return ClaudeCodeContext(
+            sessionId: sessionId,
+            cwd: cwd,
+            tty: nil,
+            terminalId: nil,
+            tabId: nil,
+            transcriptPath: path,
+            messages: messages,
+            lastResponse: lastResponse,
+            toolCalls: toolCalls,
+            messageCount: messages.count,
+            stopReason: stopReason,
+            timestamp: Date()
+        )
+    }
+
+    /// Clean up old cached sessions (older than 1 hour)
+    func cleanupOldSessions() {
+        let oneHourAgo = Date().addingTimeInterval(-3600)
+
+        contextCacheLock.lock()
+        let keysToRemove = sessionContextCache.filter { $0.value.timestamp < oneHourAgo }.map { $0.key }
+        for key in keysToRemove {
+            sessionContextCache.removeValue(forKey: key)
+        }
+        contextCacheLock.unlock()
+
+        if !keysToRemove.isEmpty {
+            print("🧹 Cleaned up \(keysToRemove.count) old session contexts")
+        }
     }
 
     // MARK: - Response
@@ -613,6 +826,8 @@ struct ClaudeCodeEvent: Identifiable {
     let toolName: String?
     let toolInput: [String: Any]?
     let toolOutput: String?
+    let lastResponse: String?      // Enriched from context
+    let messageCount: Int?         // Enriched from context
     let timestamp: Date
 
     enum EventType: String {
@@ -631,6 +846,8 @@ struct ClaudeCodeEvent: Identifiable {
         toolName: String? = nil,
         toolInput: [String: Any]? = nil,
         toolOutput: String? = nil,
+        lastResponse: String? = nil,
+        messageCount: Int? = nil,
         timestamp: Date = Date()
     ) {
         self.type = type
@@ -641,6 +858,8 @@ struct ClaudeCodeEvent: Identifiable {
         self.toolName = toolName
         self.toolInput = toolInput
         self.toolOutput = toolOutput
+        self.lastResponse = lastResponse
+        self.messageCount = messageCount
         self.timestamp = timestamp
     }
 }
@@ -651,6 +870,8 @@ struct ClaudeCodeContext: Identifiable {
     let sessionId: String
     let cwd: String?
     let tty: String?  // Terminal tab identifier (e.g., /dev/ttys001)
+    let terminalId: String?  // Terminal window number (e.g., "1", "2")
+    let tabId: String?  // Tab index within window (e.g., "1", "2", "3")
     let transcriptPath: String?  // Path to JSONL transcript for streaming
     let messages: [[String: Any]]
     let lastResponse: String
@@ -697,5 +918,58 @@ struct ClaudeCodeContext: Identifiable {
             }
             return nil
         }
+    }
+}
+
+/// Raw hook message for debugging
+struct HookMessage: Identifiable, Hashable {
+    let id = UUID()
+    let endpoint: String
+    let rawData: [String: Any]
+    let processedSummary: String
+    let timestamp: Date
+
+    /// Pretty-printed JSON representation of rawData
+    var prettyJSON: String {
+        do {
+            let jsonData = try JSONSerialization.data(withJSONObject: rawData, options: [.prettyPrinted, .sortedKeys])
+            return String(data: jsonData, encoding: .utf8) ?? "Unable to format JSON"
+        } catch {
+            return "Error formatting JSON: \(error.localizedDescription)"
+        }
+    }
+
+    /// Truncated preview of the data
+    var preview: String {
+        let json = prettyJSON
+        if json.count > 200 {
+            return String(json.prefix(200)) + "..."
+        }
+        return json
+    }
+
+    /// Size of rawData in bytes
+    var dataSizeBytes: Int {
+        do {
+            let jsonData = try JSONSerialization.data(withJSONObject: rawData, options: [])
+            return jsonData.count
+        } catch {
+            return 0
+        }
+    }
+
+    /// Formatted size string (e.g., "1.2 KB", "3.5 MB")
+    var formattedSize: String {
+        ByteCountFormatter.string(fromByteCount: Int64(dataSizeBytes), countStyle: .file)
+    }
+
+    // MARK: - Hashable conformance
+
+    static func == (lhs: HookMessage, rhs: HookMessage) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
     }
 }

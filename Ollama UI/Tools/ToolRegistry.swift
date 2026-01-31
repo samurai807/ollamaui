@@ -50,7 +50,7 @@ class ToolRegistry: ObservableObject {
         register(RunPythonTool.self) { RunPythonTool() }
         register(RunNodeTool.self) { RunNodeTool() }
 
-        // Browser tools - essential utilities (interactions handled by Stagehand)
+        // Browser tools - essential utilities
         register(BrowserNavigateTool.self) { BrowserNavigateTool() }
         register(BrowserViewTool.self) { BrowserViewTool() }
         register(BrowserRestartTool.self) { BrowserRestartTool() }
@@ -96,7 +96,6 @@ class ToolRegistry: ObservableObject {
         register(BrowserScrollToTextTool.self) { BrowserScrollToTextTool() }
         register(BrowserScrollToSelectorTool.self) { BrowserScrollToSelectorTool() }
         register(BrowserScrollToYTool.self) { BrowserScrollToYTool() }
-        register(BrowserBlueprintTool.self) { BrowserBlueprintTool() }
 
         // AI Search Tools (Perplexity, ChatGPT, etc.)
         register(GenericAISearchTool.self) { GenericAISearchTool() }
@@ -113,12 +112,6 @@ class ToolRegistry: ObservableObject {
 
         // Session management tools
         register(StartNewSessionTool.self) { StartNewSessionTool() }
-
-        // Stagehand AI-powered browser automation (natural language)
-        register(StagehandBrowserTool.self) { StagehandBrowserTool() }
-        register(StagehandExtractTool.self) { StagehandExtractTool() }
-        register(StagehandObserveTool.self) { StagehandObserveTool() }
-        register(TestLLMTool.self) { TestLLMTool() }
     }
 
     /// Register a tool with the registry

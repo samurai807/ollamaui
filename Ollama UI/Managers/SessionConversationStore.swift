@@ -38,9 +38,12 @@ class SessionConversationStore: ObservableObject {
     // Configuration
     private let maxMessagesPerSession = 100  // Keep last N messages per session
     private let cleanupAgeDays = 30          // Auto-delete conversations older than N days
+    private let maxArchiveMessages = 10      // Keep only last 10 messages in archives
+    private let maxArchiveSizeKB = 100       // Max archive size: 100KB
 
     // File storage
     private let storageDirectory: URL
+    private let archiveDirectory: URL
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
 
@@ -49,12 +52,14 @@ class SessionConversationStore: ObservableObject {
     private var saveTask: Task<Void, Never>?
 
     private init() {
-        // Create storage directory in Application Support
+        // Create storage directories in Application Support
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         storageDirectory = appSupport.appendingPathComponent("OllamaUI/SessionConversations", isDirectory: true)
+        archiveDirectory = appSupport.appendingPathComponent("OllamaUI/SessionArchives", isDirectory: true)
 
-        // Create directory if needed
+        // Create directories if needed
         try? FileManager.default.createDirectory(at: storageDirectory, withIntermediateDirectories: true)
+        try? FileManager.default.createDirectory(at: archiveDirectory, withIntermediateDirectories: true)
 
         // Configure encoder/decoder
         encoder.dateEncodingStrategy = .iso8601
@@ -149,9 +154,40 @@ class SessionConversationStore: ObservableObject {
 
     /// Delete all data for a session
     func deleteSession(_ sessionId: String) {
+        // Remove from in-memory cache
         conversations.removeValue(forKey: sessionId)
+
+        var deletedCount = 0
+
+        // Delete active conversation file
         let fileURL = storageDirectory.appendingPathComponent("\(sessionId).json")
-        try? FileManager.default.removeItem(at: fileURL)
+        if (try? FileManager.default.removeItem(at: fileURL)) != nil {
+            deletedCount += 1
+        }
+
+        // Delete archive file if it exists
+        let archiveURL = archiveDirectory.appendingPathComponent("\(sessionId).json")
+        if (try? FileManager.default.removeItem(at: archiveURL)) != nil {
+            deletedCount += 1
+        }
+
+        // Delete Claude Code transcript files
+        // Pattern: ~/.claude/projects/*/{sessionId}.jsonl
+        let claudeProjectsDir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".claude/projects", isDirectory: true)
+
+        if let projectDirs = try? FileManager.default.contentsOfDirectory(at: claudeProjectsDir, includingPropertiesForKeys: nil) {
+            for projectDir in projectDirs where projectDir.hasDirectoryPath {
+                let transcriptURL = projectDir.appendingPathComponent("\(sessionId).jsonl")
+                if (try? FileManager.default.removeItem(at: transcriptURL)) != nil {
+                    deletedCount += 1
+                }
+            }
+        }
+
+        if deletedCount > 0 {
+            print("🗑️ Deleted \(deletedCount) file(s) for session: \(sessionId)")
+        }
     }
 
     /// Get all session IDs with stored conversations
@@ -183,6 +219,86 @@ class SessionConversationStore: ObservableObject {
             lastActivity: lastMsg?.timestamp,
             preview: preview.map { String($0) }
         )
+    }
+
+    // MARK: - Archiving
+
+    /// Archive a session's conversation with size limits
+    /// Keeps only last N messages and enforces size limit
+    func archiveSession(_ sessionId: String) {
+        guard let messages = conversations[sessionId], !messages.isEmpty else {
+            print("⚠️ No messages to archive for session: \(sessionId)")
+            return
+        }
+
+        // Trim to last N messages
+        var trimmedMessages = Array(messages.suffix(maxArchiveMessages))
+
+        // Encode and check size
+        guard let data = try? encoder.encode(trimmedMessages) else {
+            print("❌ Failed to encode messages for archiving")
+            return
+        }
+
+        let sizeKB = data.count / 1024
+        print("📦 Archive size before trimming: \(sizeKB) KB (\(trimmedMessages.count) messages)")
+
+        // If still too large, trim further
+        if sizeKB > maxArchiveSizeKB {
+            // Calculate how many messages to keep based on size
+            let avgMessageSize = data.count / trimmedMessages.count
+            let maxMessages = (maxArchiveSizeKB * 1024) / avgMessageSize
+            trimmedMessages = Array(trimmedMessages.suffix(max(1, maxMessages)))
+
+            print("📦 Trimmed to \(trimmedMessages.count) messages to fit size limit")
+        }
+
+        // Save archive
+        let archiveURL = archiveDirectory.appendingPathComponent("\(sessionId).json")
+        do {
+            let archiveData = try encoder.encode(trimmedMessages)
+            try archiveData.write(to: archiveURL, options: .atomic)
+            let finalSizeKB = archiveData.count / 1024
+            print("✅ Archived session: \(sessionId) (\(trimmedMessages.count) messages, \(finalSizeKB) KB)")
+        } catch {
+            print("❌ Failed to archive session \(sessionId): \(error)")
+        }
+
+        // Delete active conversation to free space
+        deleteSession(sessionId)
+        print("🗑️ Deleted active conversation for archived session: \(sessionId)")
+    }
+
+    /// Load archived conversation for viewing
+    func loadArchivedConversation(_ sessionId: String) -> [StoredClaudeMessage]? {
+        let archiveURL = archiveDirectory.appendingPathComponent("\(sessionId).json")
+        guard FileManager.default.fileExists(atPath: archiveURL.path) else {
+            return nil
+        }
+
+        do {
+            let data = try Data(contentsOf: archiveURL)
+            return try decoder.decode([StoredClaudeMessage].self, from: data)
+        } catch {
+            print("❌ Failed to load archived conversation: \(error)")
+            return nil
+        }
+    }
+
+    /// Check if session is archived
+    func isArchived(_ sessionId: String) -> Bool {
+        let archiveURL = archiveDirectory.appendingPathComponent("\(sessionId).json")
+        return FileManager.default.fileExists(atPath: archiveURL.path)
+    }
+
+    /// Get archive size in KB
+    func getArchiveSize(_ sessionId: String) -> Int? {
+        let archiveURL = archiveDirectory.appendingPathComponent("\(sessionId).json")
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: archiveURL.path),
+              let fileSize = attrs[.size] as? Int else {
+            return nil
+        }
+        return fileSize / 1024
     }
 
     // MARK: - Persistence

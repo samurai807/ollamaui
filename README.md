@@ -143,10 +143,3 @@ Pull requests welcome! Please check existing issues first.
 ## Support
 
 Report issues at: [GitHub Issues](https://github.com/yourusername/ollama-ui/issues)
-
-## Stagehand Parity Harness
-
-To validate that the Swift Stagehand integration behaves exactly like the upstream
-TypeScript release, follow the workflow described in [STAGEHAND_PARITY.md](STAGEHAND_PARITY.md).
-It explains how to export canonical eval runs from the `stagehand/` workspace and
-replay them via `StagehandParityTests` inside `Ollama UITests`.

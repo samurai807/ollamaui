@@ -493,6 +493,138 @@ class TerminalInspector: ObservableObject {
         }
     }
 
+    /// Check if a TTY device is still valid and open
+    /// - Parameter tty: The TTY device path (e.g., "/dev/ttys001" or "ttys001")
+    /// - Returns: True if the TTY exists and has an active Terminal tab, false otherwise
+    func isTTYValid(_ tty: String?) async -> Bool {
+        guard let tty = tty, !tty.isEmpty else {
+            return false
+        }
+
+        // Check if TTY device file exists
+        let ttyPath = normalizeTTYPath(tty)
+        guard FileManager.default.fileExists(atPath: ttyPath) else {
+            print("⚠️ TTY device not found: \(ttyPath)")
+            return false
+        }
+
+        // Check if Terminal.app is running
+        guard isTerminalRunning() else {
+            print("⚠️ Terminal.app is not running")
+            return false
+        }
+
+        // Check if Terminal has a tab with this TTY
+        let ttyVariants = normalizeTTYVariants(tty)
+        let script = """
+        tell application "Terminal"
+            set targetTtyFull to "\(ttyVariants.full)"
+            set targetTtyShort to "\(ttyVariants.short)"
+
+            -- Search through all windows and tabs for matching TTY
+            repeat with w in windows
+                repeat with t in tabs of w
+                    try
+                        if tty of t is targetTtyFull or tty of t is targetTtyShort then
+                            return "valid"
+                        end if
+                    end try
+                end repeat
+            end repeat
+
+            return "not_found"
+        end tell
+        """
+
+        do {
+            let result = try await executeViaOSAScript(script)
+            let isValid = result.trimmingCharacters(in: .whitespacesAndNewlines) == "valid"
+
+            if !isValid {
+                print("⚠️ TTY not found in any Terminal tab: \(tty)")
+            }
+
+            return isValid
+        } catch {
+            print("❌ Failed to validate TTY: \(error)")
+            return false
+        }
+    }
+
+    /// Validate multiple TTYs at once
+    /// - Parameter ttys: Array of TTY device paths
+    /// - Returns: Dictionary mapping TTY to validation status
+    func validateTTYs(_ ttys: [String]) async -> [String: Bool] {
+        var results: [String: Bool] = [:]
+
+        for tty in ttys {
+            results[tty] = await isTTYValid(tty)
+        }
+
+        return results
+    }
+
+    /// Check if a terminal exists for a given working directory (non-invasive, doesn't focus)
+    /// - Parameter cwd: The working directory path
+    /// - Returns: True if a Terminal tab exists with this working directory
+    func isTerminalValid(forCwd cwd: String?) async -> Bool {
+        guard let cwd = cwd, !cwd.isEmpty else {
+            return false
+        }
+
+        guard isTerminalRunning() else {
+            print("⚠️ Terminal.app is not running")
+            return false
+        }
+
+        let escapedCwd = cwd
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+
+        // Check if any Terminal tab has this working directory (without focusing)
+        let script = """
+        tell application "Terminal"
+            set targetCwd to "\(escapedCwd)"
+
+            -- Search through all windows and tabs for matching directory
+            repeat with w in windows
+                repeat with t in tabs of w
+                    try
+                        set ttyName to tty of t
+                        set cwdResult to do shell script "lsof -a -d cwd -c '^lsof' -t " & ttyName & " 2>/dev/null | head -1 | xargs -I{} lsof -a -d cwd -p {} -Fn 2>/dev/null | grep '^n' | cut -c2- | head -1" as text
+
+                        if cwdResult contains targetCwd or targetCwd contains cwdResult then
+                            return "valid"
+                        end if
+                    end try
+                end repeat
+            end repeat
+
+            -- Also try matching by window name
+            repeat with w in windows
+                try
+                    set winName to name of w
+                    set targetDirName to do shell script "basename " & quoted form of targetCwd
+                    if winName contains targetDirName then
+                        return "valid"
+                    end if
+                end try
+            end repeat
+
+            return "not_found"
+        end tell
+        """
+
+        do {
+            let result = try await executeViaOSAScript(script)
+            let isValid = result.trimmingCharacters(in: .whitespacesAndNewlines) == "valid"
+            return isValid
+        } catch {
+            print("❌ Failed to validate terminal by CWD: \(error)")
+            return false
+        }
+    }
+
     /// Execute a command in the current Terminal window
     /// - Parameter command: The command string to execute (e.g., "ls -la", "cd /path")
     /// - Returns: The command output (if available) or an error
@@ -529,16 +661,19 @@ class TerminalInspector: ObservableObject {
         return try await executeCommand(command)
     }
 
-    /// Focus a Terminal tab by TTY or cwd (without executing a command)
-    /// - Parameter tty: The TTY device of the target Terminal tab (e.g., /dev/ttys001)
-    /// - Parameter fallbackCwd: Fallback working directory if TTY is not available
+    /// Focus a Terminal tab by TTY (most reliable), window/tab ID, or cwd
+    /// - Parameter tty: The TTY device of the target Terminal tab (e.g., /dev/ttys001) - PRIMARY (immutable)
+    /// - Parameter terminalId: Terminal window number (e.g., "1", "2") - SECONDARY (can change if tabs reordered)
+    /// - Parameter tabId: Tab index within window (e.g., "1", "2", "3") - SECONDARY (can change if tabs reordered)
+    /// - Parameter fallbackCwd: Fallback working directory - LAST RESORT
     /// - Returns: Success message describing which tab was focused
-    func focusTerminalTab(tty: String?, fallbackCwd: String?) async throws -> String {
+    func focusTerminalTab(terminalId: String? = nil, tabId: String? = nil, tty: String? = nil, fallbackCwd: String? = nil) async throws -> String {
         guard isTerminalRunning() else {
             throw TerminalInspectorError.terminalNotRunning
         }
 
-        // If we have a TTY, use it to find and focus the tab
+        // Strategy 1: Use TTY device (PRIMARY - immutable, most reliable)
+        // TTY doesn't change when tabs are reordered, making it the best identifier
         if let tty = tty, !tty.isEmpty {
             print("🔍 Focusing Terminal tab: \(tty)")
 
@@ -569,9 +704,9 @@ class TerminalInspector: ObservableObject {
                     activate
                     set index of targetWindow to 1
                     set selected of targetTab to true
-                    return "Focused TTY: " & targetTty
+                    return "Focused TTY: " & targetTtyFull
                 else
-                    return "ERROR: No Terminal tab found with TTY: " & targetTty
+                    return "ERROR: No Terminal tab found with TTY: " & targetTtyFull
                 end if
             end tell
             """
@@ -584,9 +719,45 @@ class TerminalInspector: ObservableObject {
             return result
         }
 
-        // Fallback: try using cwd if available
+        // Strategy 2: Use terminal window and tab IDs (SECONDARY - can change if tabs reordered)
+        // Only use if both are available and TTY failed/unavailable
+        if let terminalId = terminalId, let tabId = tabId,
+           !terminalId.isEmpty, !tabId.isEmpty,
+           terminalId != "0", tabId != "0" {
+            print("🔍 Focusing Terminal window \(terminalId), tab \(tabId) (Note: may be stale if tabs were reordered)")
+
+            let script = """
+            tell application "Terminal"
+                try
+                    set targetWindow to window \(terminalId)
+                    set targetTab to tab \(tabId) of targetWindow
+
+                    activate
+                    set index of targetWindow to 1
+                    set selected of targetTab to true
+
+                    return "Focused Terminal Window \(terminalId), Tab \(tabId)"
+                on error errMsg
+                    return "ERROR: " & errMsg
+                end try
+            end tell
+            """
+
+            do {
+                let result = try await executeViaOSAScript(script)
+                if !result.hasPrefix("ERROR:") {
+                    print("✅ \(result)")
+                    return result
+                }
+                print("⚠️ Window/Tab ID focus failed: \(result), trying cwd fallback...")
+            } catch {
+                print("⚠️ Window/Tab ID focus failed: \(error), trying cwd fallback...")
+            }
+        }
+
+        // Strategy 3: Fallback to cwd (LAST RESORT - slowest and least reliable)
         guard let cwd = fallbackCwd, !cwd.isEmpty else {
-            throw TerminalInspectorError.commandExecutionFailed("No TTY or cwd available to identify Terminal tab")
+            throw TerminalInspectorError.commandExecutionFailed("No TTY, window/tab ID, or cwd available to identify Terminal tab")
         }
 
         print("🔍 Focusing Terminal tab by cwd: \(cwd)")
@@ -654,17 +825,20 @@ class TerminalInspector: ObservableObject {
         return result
     }
 
-    /// Execute a command in a specific Terminal tab identified by its TTY device
+    /// Execute a command in a specific Terminal tab identified by TTY (most reliable), window/tab ID, or cwd
     /// - Parameter command: The command to execute
-    /// - Parameter targetTty: The TTY device of the target Terminal tab (e.g., /dev/ttys001)
-    /// - Parameter fallbackCwd: Fallback working directory if TTY is not available
+    /// - Parameter terminalId: Terminal window number (e.g., "1", "2") - SECONDARY (can change if tabs reordered)
+    /// - Parameter tabId: Tab index within window (e.g., "1", "2", "3") - SECONDARY (can change if tabs reordered)
+    /// - Parameter targetTty: The TTY device of the target Terminal tab (e.g., /dev/ttys001) - PRIMARY (immutable)
+    /// - Parameter fallbackCwd: Fallback working directory - LAST RESORT
     /// - Returns: Success message or error
-    func executeCommandInSession(_ command: String, targetTty: String?, fallbackCwd: String?) async throws -> String {
+    func executeCommandInSession(_ command: String, terminalId: String? = nil, tabId: String? = nil, targetTty: String? = nil, fallbackCwd: String? = nil) async throws -> String {
         guard isTerminalRunning() else {
             throw TerminalInspectorError.terminalNotRunning
         }
 
-        // Strategy 1: AppleScript with Terminal's do script (safer for interactive sessions)
+        // Strategy 1: Use TTY device (PRIMARY - immutable, most reliable)
+        // TTY doesn't change when tabs are reordered
         if let tty = targetTty, !tty.isEmpty {
             do {
                 return try await executeCommandInTab(command: command, tty: tty)
@@ -682,18 +856,34 @@ class TerminalInspector: ObservableObject {
                 let result = try await writeToTTY(command: command, tty: tty)
                 return result
             } catch {
-                print("⚠️ Direct TTY write failed: \(error), trying cwd fallback...")
+                print("⚠️ Direct TTY write failed: \(error), trying window/tab ID fallback...")
             }
         }
 
-        // Strategy 3: Fallback using cwd to find the right Terminal
+        // Strategy 3: Use terminal window and tab IDs (SECONDARY - can change if tabs reordered)
+        // Only use if TTY failed/unavailable
+        if let terminalId = terminalId, let tabId = tabId,
+           !terminalId.isEmpty, !tabId.isEmpty,
+           terminalId != "0", tabId != "0" {
+            print("📤 Executing in Terminal window \(terminalId), tab \(tabId) (Note: may be stale if tabs were reordered)")
+
+            do {
+                let result = try await executeCommandInTab(command: command, terminalId: terminalId, tabId: tabId)
+                return result
+            } catch {
+                print("⚠️ Window/Tab ID execution failed: \(error), trying cwd fallback...")
+            }
+        }
+
+        // Strategy 4: Fallback using cwd to find the right Terminal (LAST RESORT)
         guard let cwd = fallbackCwd, !cwd.isEmpty else {
-            throw TerminalInspectorError.commandExecutionFailed("No TTY or cwd available to identify Terminal tab")
+            throw TerminalInspectorError.commandExecutionFailed("No TTY, window/tab ID, or cwd available to identify Terminal tab")
         }
 
         print("📤 Fallback: Executing command by cwd: \(cwd)")
         print("   Command: \(command)")
 
+        // Escape the command for AppleScript
         let escapedCommand = command
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
@@ -702,7 +892,15 @@ class TerminalInspector: ObservableObject {
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
 
-        // Find tab by cwd and use do script
+        // Calculate adaptive delay based on command length
+        // Assume typing speed ~50 chars/sec + 20% buffer for processing
+        // Formula: 0.3s base + (chars / 50) * 1.2, max 3s
+        let commandLength = Double(command.count)
+        let typingTime = commandLength / 50.0 * 1.2  // typing + 20% buffer
+        let adaptiveDelay = min(0.3 + typingTime, 3.0)
+        let delayString = String(format: "%.2f", adaptiveDelay)
+
+        // Find tab by cwd and use System Events to send keystrokes
         let script = """
         tell application "Terminal"
             set targetWindow to missing value
@@ -741,13 +939,20 @@ class TerminalInspector: ObservableObject {
                 end repeat
             end if
 
-            -- Focus and execute via do script
+            -- Focus and use System Events to send keystrokes
             if targetWindow is not missing value then
                 activate
                 set index of targetWindow to 1
                 if targetTab is not missing value then
                     set selected of targetTab to true
-                    do script "\(escapedCommand)" in targetTab
+                    delay 0.2
+
+                    -- Use System Events to send actual keystrokes (works for interactive apps)
+                    tell application "System Events"
+                        keystroke "\(escapedCommand)"
+                        delay \(delayString)
+                        keystroke return
+                    end tell
                 end if
                 return "Command sent to session at: " & targetCwd
             else
@@ -755,6 +960,8 @@ class TerminalInspector: ObservableObject {
             end if
         end tell
         """
+
+        print("📏 Command length: \(command.count) chars → delay: \(delayString)s")
 
         do {
             let result = try await executeViaOSAScript(script)
@@ -895,16 +1102,76 @@ class TerminalInspector: ObservableObject {
         return "Command sent to TTY: \(ttyPath)"
     }
 
-    private func executeCommandInTab(command: String, tty: String) async throws -> String {
-        print("📤 Trying AppleScript do script for TTY: \(tty)")
+    /// Execute command using terminal window and tab IDs (most reliable method)
+    private func executeCommandInTab(command: String, terminalId: String, tabId: String) async throws -> String {
+        print("📤 Executing in Terminal window \(terminalId), tab \(tabId) using direct tab selection")
 
+        // Escape the command for AppleScript
+        let escapedCommand = command
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+
+        // Calculate adaptive delay based on command length
+        let commandLength = Double(command.count)
+        let typingTime = commandLength / 50.0 * 1.2  // typing + 20% buffer
+        let adaptiveDelay = min(0.3 + typingTime, 3.0)
+        let delayString = String(format: "%.2f", adaptiveDelay)
+
+        // Use System Events to send keystrokes to the specific window and tab
+        let script = """
+        tell application "Terminal"
+            try
+                set targetWindow to window \(terminalId)
+                set targetTab to tab \(tabId) of targetWindow
+
+                -- Focus the window and tab
+                activate
+                set index of targetWindow to 1
+                set selected of targetTab to true
+                delay 0.2
+
+                -- Use System Events to send keystrokes
+                tell application "System Events"
+                    keystroke "\(escapedCommand)"
+                    delay \(delayString)
+                    keystroke return
+                end tell
+
+                return "Command sent to Terminal Window \(terminalId), Tab \(tabId)"
+            on error errMsg
+                return "ERROR: " & errMsg
+            end try
+        end tell
+        """
+
+        print("📏 Command length: \(command.count) chars → delay: \(delayString)s")
+        let result = try await executeViaOSAScript(script)
+        if result.hasPrefix("ERROR:") {
+            throw TerminalInspectorError.commandExecutionFailed(result)
+        }
+        print("✅ Command sent via System Events keystroke (with return)")
+        return result
+    }
+
+    private func executeCommandInTab(command: String, tty: String) async throws -> String {
+        print("📤 Trying AppleScript keystroke simulation for TTY: \(tty)")
+
+        // Escape the command for AppleScript
         let escapedCommand = command
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
 
         let ttyVariants = normalizeTTYVariants(tty)
 
-        // Use Terminal's native "do script in tab" - this doesn't require keystroke permission
+        // Calculate adaptive delay based on command length
+        // Assume typing speed ~50 chars/sec + 20% buffer for processing
+        // Formula: 0.3s base + (chars / 50) * 1.2, max 3s
+        let commandLength = Double(command.count)
+        let typingTime = commandLength / 50.0 * 1.2  // typing + 20% buffer
+        let adaptiveDelay = min(0.3 + typingTime, 3.0)
+        let delayString = String(format: "%.2f", adaptiveDelay)
+
+        // Use System Events to send actual keystrokes (works for interactive apps like Claude Code)
         let script = """
         tell application "Terminal"
             set targetWindow to missing value
@@ -926,13 +1193,20 @@ class TerminalInspector: ObservableObject {
                 if targetWindow is not missing value then exit repeat
             end repeat
 
-            -- If found, focus and execute via do script
+            -- If found, focus that window and tab
             if targetWindow is not missing value then
                 activate
                 set index of targetWindow to 1
                 set selected of targetTab to true
-                -- Use do script to send command to the existing tab
-                do script "\(escapedCommand)" in targetTab
+                delay 0.2
+
+                -- Use System Events to send keystrokes (works for interactive apps)
+                tell application "System Events"
+                    keystroke "\(escapedCommand)"
+                    delay \(delayString)
+                    keystroke return
+                end tell
+
                 return "Command sent to TTY: " & targetTtyFull
             else
                 return "ERROR: No Terminal tab found with TTY: " & targetTtyFull
@@ -940,11 +1214,12 @@ class TerminalInspector: ObservableObject {
         end tell
         """
 
+        print("📏 Command length: \(command.count) chars → delay: \(delayString)s")
         let result = try await executeViaOSAScript(script)
         if result.hasPrefix("ERROR:") {
             throw TerminalInspectorError.commandExecutionFailed(result)
         }
-        print("✅ Command sent via AppleScript do script")
+        print("✅ Command sent via System Events keystroke (with return)")
         return result
     }
 

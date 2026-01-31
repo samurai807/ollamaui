@@ -67,7 +67,6 @@ class ToolManager: ObservableObject {
         "browser_select_option",
         "browser_console_exec",
         "browser_console_view",
-        "browser_blueprint",
         "browser_restart",
         // Navigation tools
         "browser_back",
@@ -96,11 +95,6 @@ class ToolManager: ObservableObject {
         // Other browser tools
         "browser_get_cookies",
         "browser_screenshot_element",
-        // Stagehand AI tools (natural language browser automation)
-        "browser_act",
-        "browser_extract",
-        "browser_observe",
-        "browser_get_outline",
         // AI search tools (use browser automation)
         "perplexity_search",
         "chatgpt_search",
@@ -122,9 +116,7 @@ class ToolManager: ObservableObject {
         "chatgpt_search": "⚠️ FORMAT: Reply with ONLY 3-5 simple bullet points. One line per bullet. No sub-bullets. No headers. No explanations. Just the key facts. If this answers the user, stop and summarize immediately—do NOT call another search tool.",
         "ai_search": "⚠️ FORMAT: Reply with ONLY 3-5 simple bullet points. One line per bullet. No sub-bullets. No headers. No explanations. Just the key facts. If this answers the user, stop and summarize immediately—do NOT call another search tool.",
         "web_search": "⚠️ FORMAT: Summarize the snippets you already have. If a snippet answers the user, stop here instead of launching another search.",
-        "browser_extract": "⚠️ FORMAT: Preserve the JSON structure exactly as shown in the tool output. Present the extracted data to the user in the same JSON format. Do not summarize or paraphrase—show the exact fields and values.",
-        "browser_navigate": "⚠️ FORMAT: Use the metadata already provided (structured_content, text_preview, element list). Skip browser_view unless the DOM actually changed, and jump straight to analysis or extraction.",
-        "browser_blueprint": "⚠️ FORMAT: Return the blueprint JSON exactly as generated. Reuse its interaction steps, extraction mappings, cache hints, and fallback strategies instead of recomputing them."
+        "browser_navigate": "⚠️ FORMAT: Use the metadata already provided (structured_content, text_preview, element list). Skip browser_view unless the DOM actually changed, and jump straight to analysis or extraction."
     ]
 
     /// Check if a tool is a native tool (doesn't require Docker)

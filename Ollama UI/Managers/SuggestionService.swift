@@ -25,6 +25,24 @@ struct SuggestionHistoryItem: Identifiable {
     let contextPreview: String  // First 100 chars of context
 }
 
+// MARK: - Debug Context Model
+
+/// Holds all context that will be sent to the LLM for debugging/preview purposes
+struct SuggestionDebugContext {
+    let personaName: String
+    let systemPrompt: String
+    let userPrompt: String
+    let model: String
+    let temperature: Double
+    let maxTokens: Int
+    let messageCount: Int
+    let truncatedMessagePreviews: [(role: String, charCount: Int, preview: String)]
+    let lastResponsePreview: String
+    let lastResponseTruncated: Bool
+    let sessionId: String
+    let cwd: String?
+}
+
 struct SuggestionPersona: Identifiable, Codable, Equatable {
     var id: UUID
     var name: String
@@ -152,9 +170,9 @@ class SuggestionService: ObservableObject {
     private var apiManager: APIManager?
     private var cancellables = Set<AnyCancellable>()
 
-    // Debouncing: track last processed context
-    private var lastProcessedResponseHash: Int = 0
-    private var lastSuggestionTime: Date = .distantPast
+    // Debouncing: track last processed context PER SESSION
+    private var sessionHashCache: [String: Int] = [:]  // sessionId -> hash
+    private var sessionTimeCache: [String: Date] = [:]  // sessionId -> timestamp
     private let minTimeBetweenSuggestions: TimeInterval = 1.0  // Reduced from 2s for faster feedback
 
     // Latency tracking
@@ -238,6 +256,23 @@ class SuggestionService: ObservableObject {
         lastError = nil
     }
 
+    /// Clean up old session caches to prevent memory growth
+    /// Call this periodically or when sessions end
+    func cleanupSessionCaches(olderThan timeInterval: TimeInterval = 3600) {
+        let cutoffDate = Date().addingTimeInterval(-timeInterval)
+
+        // Remove sessions that haven't been updated in the time interval
+        let oldSessions = sessionTimeCache.filter { $0.value < cutoffDate }.map { $0.key }
+        for sessionId in oldSessions {
+            sessionHashCache.removeValue(forKey: sessionId)
+            sessionTimeCache.removeValue(forKey: sessionId)
+        }
+
+        if !oldSessions.isEmpty {
+            print("🧹 Cleaned up \(oldSessions.count) old session caches")
+        }
+    }
+
     /// Force regenerate suggestion (bypasses debouncing)
     func regenerate() async {
         guard let context = lastContext else {
@@ -245,9 +280,9 @@ class SuggestionService: ObservableObject {
             return
         }
 
-        // Reset debouncing state to force regeneration
-        lastProcessedResponseHash = 0
-        lastSuggestionTime = .distantPast
+        // Reset debouncing state FOR THIS SESSION to force regeneration
+        sessionHashCache[context.sessionId] = 0
+        sessionTimeCache[context.sessionId] = .distantPast
 
         await analyzeAndSuggest(context: context)
     }
@@ -271,13 +306,18 @@ class SuggestionService: ObservableObject {
             return
         }
 
-        // OPTIMIZATION: Debounce - separate checks for better control
+        // OPTIMIZATION: Debounce - PER SESSION checks for better control
+        let sessionId = context.sessionId
         let responseHash = context.lastResponse.prefix(200).hashValue
-        let timeSinceLastSuggestion = Date().timeIntervalSince(lastSuggestionTime)
 
-        // Skip if same content (no point regenerating same suggestion)
-        if responseHash == lastProcessedResponseHash {
-            print("⏭️ Skipping suggestion - same content")
+        // Get cached values for this session
+        let lastHash = sessionHashCache[sessionId] ?? 0
+        let lastTime = sessionTimeCache[sessionId] ?? .distantPast
+        let timeSinceLastSuggestion = Date().timeIntervalSince(lastTime)
+
+        // Skip if same content FOR THIS SESSION (no point regenerating same suggestion)
+        if responseHash == lastHash && lastHash != 0 {
+            print("⏭️ Skipping suggestion - same content for session \(sessionId.prefix(8))")
             return
         }
 
@@ -297,8 +337,11 @@ class SuggestionService: ObservableObject {
         isGenerating = true
         currentSuggestion = ""
         lastError = nil
-        lastProcessedResponseHash = responseHash
-        lastSuggestionTime = Date()
+
+        // Update per-session caches
+        sessionHashCache[sessionId] = responseHash
+        sessionTimeCache[sessionId] = Date()
+
         lastContext = context  // Store for regeneration
         generationStartTime = Date()  // Track latency
 
@@ -428,5 +471,65 @@ class SuggestionService: ObservableObject {
         }
 
         return "\(conversationText)\nNext step?"
+    }
+
+    // MARK: - Debug Context Building
+
+    /// Build debug context for preview without making API call
+    /// Reuses the same logic as analyzeAndSuggest but returns structured data
+    func buildDebugContext(from context: ClaudeCodeContext) -> SuggestionDebugContext {
+        // Get persona for this session (workspace-specific or global default)
+        let persona = getPersona(forSessionId: context.sessionId)
+        let personaPrompt = persona?.prompt ?? defaultSystemPrompt
+        let personaName = persona?.name ?? "Default"
+
+        // Build the analysis prompt (same as in analyzeAndSuggest)
+        let userPrompt = buildAnalysisPrompt(from: context)
+
+        // Extract message previews with truncation info
+        let recentMessages = context.messages.suffix(5)
+        var messagePreviews: [(role: String, charCount: Int, preview: String)] = []
+
+        for msg in recentMessages {
+            if let message = msg["message"] as? [String: Any],
+               let role = message["role"] as? String {
+
+                var content = ""
+                if let textContent = message["content"] as? String {
+                    content = textContent
+                } else if let contentArray = message["content"] as? [[String: Any]] {
+                    content = contentArray.compactMap { $0["text"] as? String }.joined(separator: "\n")
+                }
+
+                let originalCount = content.count
+                let preview = content.count > 100
+                    ? String(content.prefix(100)) + "..."
+                    : content
+
+                let roleLabel = role == "assistant" ? "Claude" : "User"
+                messagePreviews.append((role: roleLabel, charCount: originalCount, preview: preview))
+            }
+        }
+
+        // Last response info
+        let lastResponsePreview = context.lastResponse.count > 200
+            ? String(context.lastResponse.prefix(200)) + "..."
+            : context.lastResponse
+        let lastResponseTruncated = context.lastResponse.count > 1500
+
+        return SuggestionDebugContext(
+            personaName: personaName,
+            systemPrompt: personaPrompt,
+            userPrompt: userPrompt,
+            model: suggestionModel,
+            temperature: 0.7,
+            maxTokens: 300,
+            messageCount: context.messages.count,
+            truncatedMessagePreviews: messagePreviews,
+            lastResponsePreview: lastResponsePreview,
+            lastResponseTruncated: lastResponseTruncated,
+            sessionId: context.sessionId,
+            cwd: context.cwd
+        )
     }
 }
