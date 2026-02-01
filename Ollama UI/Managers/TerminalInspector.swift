@@ -564,6 +564,132 @@ class TerminalInspector: ObservableObject {
         return results
     }
 
+    /// Enumerate all Terminal windows and tabs
+    /// - Returns: Array of tuples containing window ID, tab ID, TTY, title, and optional working directory
+    func enumerateTerminalTabs() async throws -> [(windowId: Int, tabId: Int, tty: String, title: String, cwd: String?)] {
+        guard isTerminalRunning() else {
+            throw TerminalInspectorError.terminalNotRunning
+        }
+
+        // AppleScript to enumerate all Terminal windows and tabs
+        let script = """
+        set output to ""
+        tell application "Terminal"
+            set windowIndex to 1
+            repeat with w in windows
+                set tabIndex to 1
+                repeat with t in tabs of w
+                    try
+                        set ttyName to tty of t
+                        set tabTitle to ""
+                        try
+                            set tabTitle to custom title of t
+                            if tabTitle is "" then
+                                set tabTitle to name of w
+                            end if
+                        on error
+                            set tabTitle to name of w
+                        end try
+
+                        -- Get working directory via lsof (non-blocking)
+                        set cwdPath to ""
+                        try
+                            set cwdPath to do shell script "lsof -a -d cwd -c '^lsof' -t " & ttyName & " 2>/dev/null | head -1 | xargs -I{} lsof -a -d cwd -p {} -Fn 2>/dev/null | grep '^n' | cut -c2- | head -1" as text
+                        end try
+
+                        set output to output & windowIndex & "|" & tabIndex & "|" & ttyName & "|" & tabTitle & "|" & cwdPath & "\\n"
+                    end try
+                    set tabIndex to tabIndex + 1
+                end repeat
+                set windowIndex to windowIndex + 1
+            end repeat
+        end tell
+        return output
+        """
+
+        let result = try await executeViaOSAScript(script)
+        let lines = result.trimmingCharacters(in: .whitespacesAndNewlines)
+            .components(separatedBy: "\\n")
+            .filter { !$0.isEmpty }
+
+        var tabs: [(windowId: Int, tabId: Int, tty: String, title: String, cwd: String?)] = []
+
+        for line in lines {
+            let parts = line.components(separatedBy: "|")
+            guard parts.count >= 4,
+                  let windowId = Int(parts[0]),
+                  let tabId = Int(parts[1]) else {
+                continue
+            }
+
+            let tty = parts[2]
+            let title = parts[3]
+            let cwd: String? = parts.count > 4 && !parts[4].isEmpty ? parts[4] : nil
+
+            tabs.append((windowId: windowId, tabId: tabId, tty: tty, title: title, cwd: cwd))
+        }
+
+        print("📋 Enumerated \(tabs.count) terminal tabs")
+        return tabs
+    }
+
+    /// Discover the TTY for a Terminal tab with a given working directory
+    /// - Parameter cwd: The working directory path
+    /// - Returns: The TTY device path (e.g., "/dev/ttys001") if found, nil otherwise
+    func discoverTTY(forCwd cwd: String?) async -> String? {
+        guard let cwd = cwd, !cwd.isEmpty else {
+            return nil
+        }
+
+        guard isTerminalRunning() else {
+            print("⚠️ Terminal.app is not running - cannot discover TTY")
+            return nil
+        }
+
+        let escapedCwd = cwd
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+
+        // Find the TTY of the Terminal tab with this working directory
+        let script = """
+        tell application "Terminal"
+            set targetCwd to "\(escapedCwd)"
+
+            -- Search through all windows and tabs for matching directory
+            repeat with w in windows
+                repeat with t in tabs of w
+                    try
+                        set ttyName to tty of t
+                        set cwdResult to do shell script "lsof -a -d cwd -c '^lsof' -t " & ttyName & " 2>/dev/null | head -1 | xargs -I{} lsof -a -d cwd -p {} -Fn 2>/dev/null | grep '^n' | cut -c2- | head -1" as text
+
+                        if cwdResult contains targetCwd or targetCwd contains cwdResult then
+                            return ttyName
+                        end if
+                    end try
+                end repeat
+            end repeat
+
+            return "NOT_FOUND"
+        end tell
+        """
+
+        do {
+            let result = try await executeViaOSAScript(script)
+            let tty = result.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if tty != "NOT_FOUND" && !tty.isEmpty {
+                print("🔍 Discovered TTY for cwd \(cwd): \(tty)")
+                return tty
+            } else {
+                print("⚠️ Could not discover TTY for cwd: \(cwd)")
+                return nil
+            }
+        } catch {
+            print("❌ Failed to discover TTY: \(error)")
+            return nil
+        }
+    }
+
     /// Check if a terminal exists for a given working directory (non-invasive, doesn't focus)
     /// - Parameter cwd: The working directory path
     /// - Returns: True if a Terminal tab exists with this working directory
@@ -833,7 +959,13 @@ class TerminalInspector: ObservableObject {
     /// - Parameter fallbackCwd: Fallback working directory - LAST RESORT
     /// - Returns: Success message or error
     func executeCommandInSession(_ command: String, terminalId: String? = nil, tabId: String? = nil, targetTty: String? = nil, fallbackCwd: String? = nil) async throws -> String {
+        print("📥 [TerminalInspector.executeCommandInSession] Called")
+        print("   Command: \(command.prefix(80))...")
+        print("   terminalId: \(terminalId ?? "nil"), tabId: \(tabId ?? "nil")")
+        print("   targetTty: \(targetTty ?? "nil"), fallbackCwd: \(fallbackCwd ?? "nil")")
+
         guard isTerminalRunning() else {
+            print("❌ [TerminalInspector] Terminal not running!")
             throw TerminalInspectorError.terminalNotRunning
         }
 

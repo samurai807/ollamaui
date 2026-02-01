@@ -10,6 +10,47 @@ import Foundation
 import Combine
 import os.lock
 
+// MARK: - TTY Management Types
+
+/// Information about a Terminal tab for TTY selection
+struct TerminalTabInfo: Identifiable, Equatable {
+    let id: String  // TTY path as unique identifier
+    let tty: String
+    let windowId: String?
+    let tabId: String?
+    let cwd: String?
+    let title: String?
+    let isClaudeSession: Bool
+    let lastSeen: Date
+
+    var displayName: String {
+        if let title = title, !title.isEmpty {
+            // Extract project name from title (e.g., "claude — ~/projects/OllamaUI" -> "OllamaUI")
+            if let lastComponent = title.split(separator: "/").last {
+                return String(lastComponent)
+            }
+            return title
+        }
+        if let cwd = cwd, !cwd.isEmpty {
+            return URL(fileURLWithPath: cwd).lastPathComponent
+        }
+        return shortTTY
+    }
+
+    var shortTTY: String {
+        tty.replacingOccurrences(of: "/dev/", with: "")
+    }
+}
+
+/// Validation status for a TTY device
+enum TTYValidationStatus: Equatable {
+    case unknown
+    case validating
+    case valid
+    case invalid
+    case stale  // TTY exists but no active process
+}
+
 // MARK: - Data Models (prefixed with Claude to avoid conflicts)
 
 struct ClaudeDomain: Identifiable, Codable, Equatable {
@@ -44,8 +85,9 @@ struct ClaudeWorkspace: Identifiable, Codable, Equatable {
     var sessions: [ClaudeSessionInfo]
     var sortOrder: Int
     var personaId: UUID?  // Per-project persona (nil = use global default)
+    var autoEnabled: Bool  // Per-workspace auto-send mode
 
-    init(id: UUID = UUID(), name: String, icon: String = "folder", description: String = "", sessions: [ClaudeSessionInfo] = [], sortOrder: Int = 0, personaId: UUID? = nil) {
+    init(id: UUID = UUID(), name: String, icon: String = "folder", description: String = "", sessions: [ClaudeSessionInfo] = [], sortOrder: Int = 0, personaId: UUID? = nil, autoEnabled: Bool = false) {
         self.id = id
         self.name = name
         self.icon = icon
@@ -53,6 +95,7 @@ struct ClaudeWorkspace: Identifiable, Codable, Equatable {
         self.sessions = sessions
         self.sortOrder = sortOrder
         self.personaId = personaId
+        self.autoEnabled = autoEnabled
     }
 }
 
@@ -103,6 +146,20 @@ class SessionOrganizer: ObservableObject {
 
     // Unassigned sessions (detected but not yet organized)
     @Published var unassignedSessions: [ClaudeSessionInfo] = []
+
+    // MARK: - TTY Selection State
+
+    /// Manual TTY override for command execution (nil = use session's default TTY)
+    @Published var selectedTargetTTY: String?
+
+    /// Available terminal tabs discovered from Terminal.app
+    @Published var availableTerminalTabs: [TerminalTabInfo] = []
+
+    /// Whether we're currently refreshing the TTY list
+    @Published var isRefreshingTTYs: Bool = false
+
+    /// Validation status for each TTY
+    @Published var ttyValidationStatus: [String: TTYValidationStatus] = [:]
 
     // MARK: - Thread-Safe Session Cache
 
@@ -445,6 +502,99 @@ class SessionOrganizer: ObservableObject {
         return oldSessions.count
     }
 
+    // MARK: - TTY Discovery & Selection
+
+    /// The effective TTY to use for command execution
+    /// Returns selected override if set, otherwise the active session's TTY
+    var effectiveTargetTTY: String? {
+        if let selected = selectedTargetTTY {
+            return selected
+        }
+        return activeSession?.tty
+    }
+
+    /// Discover all active Terminal tabs and their TTYs
+    /// - Returns: Array of TerminalTabInfo representing each terminal tab
+    func discoverActiveTerminalTabs() async -> [TerminalTabInfo] {
+        isRefreshingTTYs = true
+        defer { isRefreshingTTYs = false }
+
+        do {
+            let terminal = TerminalInspector.shared
+            let tabs = try await terminal.enumerateTerminalTabs()
+
+            // Get set of Claude session TTYs for marking
+            let claudeSessionTTYs = Set(allSessions.compactMap { $0.tty })
+
+            // Convert to TerminalTabInfo
+            let terminalTabs = tabs.map { tab in
+                let ttyPath = tab.tty.hasPrefix("/dev/") ? tab.tty : "/dev/\(tab.tty)"
+                let isClaudeSession = claudeSessionTTYs.contains(ttyPath) || claudeSessionTTYs.contains(tab.tty)
+
+                return TerminalTabInfo(
+                    id: ttyPath,
+                    tty: ttyPath,
+                    windowId: String(tab.windowId),
+                    tabId: String(tab.tabId),
+                    cwd: tab.cwd,
+                    title: tab.title,
+                    isClaudeSession: isClaudeSession,
+                    lastSeen: Date()
+                )
+            }
+
+            // Update available tabs
+            availableTerminalTabs = terminalTabs
+
+            // Initialize validation status for new TTYs
+            for tab in terminalTabs {
+                if ttyValidationStatus[tab.tty] == nil {
+                    ttyValidationStatus[tab.tty] = .unknown
+                }
+            }
+
+            print("🔍 Discovered \(terminalTabs.count) terminal tabs")
+            return terminalTabs
+        } catch {
+            print("❌ Failed to discover terminal tabs: \(error)")
+            return []
+        }
+    }
+
+    /// Validate a specific TTY
+    /// - Parameter tty: The TTY device path to validate
+    func validateTTY(_ tty: String) async {
+        ttyValidationStatus[tty] = .validating
+
+        let isValid = await TerminalInspector.shared.isTTYValid(tty)
+
+        ttyValidationStatus[tty] = isValid ? .valid : .invalid
+
+        // If the selected TTY is now invalid, clear the selection
+        if !isValid && selectedTargetTTY == tty {
+            print("⚠️ Selected TTY \(tty) is no longer valid, clearing selection")
+            selectedTargetTTY = nil
+        }
+    }
+
+    /// Validate all discovered TTYs
+    func validateAllTTYs() async {
+        for tab in availableTerminalTabs {
+            await validateTTY(tab.tty)
+        }
+    }
+
+    /// Select a TTY for command execution
+    /// - Parameter tty: The TTY to select, or nil to use session default
+    func selectTargetTTY(_ tty: String?) {
+        selectedTargetTTY = tty
+        if let tty = tty {
+            print("🎯 Selected target TTY: \(tty)")
+        } else {
+            print("🎯 Cleared TTY selection, using session default")
+        }
+    }
+
     // MARK: - Domain Management
 
     func addDomain(_ domain: ClaudeDomain) {
@@ -526,6 +676,33 @@ class SessionOrganizer: ObservableObject {
             return nil
         }
         return location.workspace.personaId
+    }
+
+    /// Get auto-send mode for a session (looks up workspace autoEnabled)
+    func isAutoEnabled(forSessionId sessionId: String) -> Bool {
+        guard let location = findLocation(forSessionId: sessionId) else {
+            return false  // Default to off for unassigned sessions
+        }
+        return location.workspace.autoEnabled
+    }
+
+    /// Set auto-send mode for a workspace
+    func setAutoEnabled(_ enabled: Bool, forWorkspace workspaceId: UUID) {
+        for (di, domain) in domains.enumerated() {
+            if let wi = domain.workspaces.firstIndex(where: { $0.id == workspaceId }) {
+                domains[di].workspaces[wi].autoEnabled = enabled
+                saveState()
+                return
+            }
+        }
+    }
+
+    /// Set auto-send mode for a session's workspace
+    func setAutoEnabled(_ enabled: Bool, forSessionId sessionId: String) {
+        guard let location = findLocation(forSessionId: sessionId) else {
+            return
+        }
+        setAutoEnabled(enabled, forWorkspace: location.workspace.id)
     }
 
     // MARK: - Session Management

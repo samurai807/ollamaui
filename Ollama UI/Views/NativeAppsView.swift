@@ -10,6 +10,178 @@ import SwiftUI
 import Inject
 #endif
 
+// MARK: - TTY Selector Component
+
+/// A dropdown selector for choosing which Terminal TTY to target for commands
+struct TTYSelectorView: View {
+    @ObservedObject var organizer: SessionOrganizer
+    @Binding var selectedTTY: String?
+    let onRefresh: () async -> Void
+
+    @State private var isRefreshing = false
+
+    var body: some View {
+        Menu {
+            // Auto (Session Default) option
+            Button(action: {
+                selectedTTY = nil
+                organizer.selectTargetTTY(nil)
+            }) {
+                HStack {
+                    if selectedTTY == nil {
+                        Image(systemName: "checkmark")
+                    }
+                    Text("Auto (Session Default)")
+                    if let sessionTTY = organizer.activeSession?.tty {
+                        Text("- \(sessionTTY.replacingOccurrences(of: "/dev/", with: ""))")
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+
+            Divider()
+
+            // Available terminal tabs
+            if organizer.availableTerminalTabs.isEmpty {
+                Text("No terminals found")
+                    .foregroundColor(.secondary)
+            } else {
+                ForEach(organizer.availableTerminalTabs) { tab in
+                    Button(action: {
+                        selectedTTY = tab.tty
+                        organizer.selectTargetTTY(tab.tty)
+                    }) {
+                        HStack {
+                            // Selection checkmark
+                            if selectedTTY == tab.tty {
+                                Image(systemName: "checkmark")
+                            }
+
+                            // Validation status dot
+                            validationDot(for: tab.tty)
+
+                            // Display name
+                            Text(tab.displayName)
+
+                            // TTY identifier
+                            Text(tab.shortTTY)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundColor(.secondary)
+
+                            // Claude session indicator
+                            if tab.isClaudeSession {
+                                Image(systemName: "circle.fill")
+                                    .font(.system(size: 6))
+                                    .foregroundColor(.purple)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            // Refresh button
+            Button(action: {
+                Task {
+                    isRefreshing = true
+                    await onRefresh()
+                    isRefreshing = false
+                }
+            }) {
+                HStack {
+                    Image(systemName: "arrow.clockwise")
+                    Text("Refresh")
+                }
+            }
+            .disabled(isRefreshing)
+        } label: {
+            menuLabel
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private var menuLabel: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "terminal.fill")
+                .font(.system(size: 10))
+                .foregroundColor(effectiveValidationColor)
+
+            // Validation dot
+            Circle()
+                .fill(effectiveValidationColor)
+                .frame(width: 6, height: 6)
+
+            // TTY name
+            Text(effectiveTTYDisplay)
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundColor(effectiveValidationColor)
+
+            Image(systemName: "chevron.down")
+                .font(.system(size: 8))
+                .foregroundColor(.secondary)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(
+            Capsule()
+                .fill(effectiveValidationColor.opacity(0.1))
+        )
+    }
+
+    private var effectiveTTYDisplay: String {
+        if let selected = selectedTTY {
+            return selected.replacingOccurrences(of: "/dev/", with: "")
+        }
+        if let sessionTTY = organizer.activeSession?.tty {
+            return sessionTTY.replacingOccurrences(of: "/dev/", with: "")
+        }
+        return "Auto"
+    }
+
+    private var effectiveValidationColor: Color {
+        let tty = selectedTTY ?? organizer.activeSession?.tty
+        guard let tty = tty else { return .secondary }
+
+        switch organizer.ttyValidationStatus[tty] {
+        case .valid:
+            return .green
+        case .invalid:
+            return .red
+        case .validating:
+            return .yellow
+        case .stale:
+            return .orange
+        case .unknown, .none:
+            return .blue
+        }
+    }
+
+    @ViewBuilder
+    private func validationDot(for tty: String) -> some View {
+        let color: Color = {
+            switch organizer.ttyValidationStatus[tty] {
+            case .valid:
+                return .green
+            case .invalid:
+                return .red
+            case .validating:
+                return .yellow
+            case .stale:
+                return .orange
+            case .unknown, .none:
+                return .gray
+            }
+        }()
+
+        Circle()
+            .fill(color)
+            .frame(width: 6, height: 6)
+    }
+}
+
 struct NativeAppsView: View {
     #if DEBUG
     @ObserveInjection var inject
@@ -35,6 +207,9 @@ struct NativeAppsView: View {
     @State private var hasAppleEventsPermission = false
     @State private var webhookServerRunning = false
 
+    // TTY selection for command execution
+    @State private var selectedTargetTTY: String?
+
     // Claude Code conversation (read-only viewer)
     @State private var claudeConversation: [ClaudeMessage] = []
     @State private var currentSessionId: String?
@@ -46,8 +221,32 @@ struct NativeAppsView: View {
     // Scroll control for conversation view
     @State private var scrollToBottomTrigger = UUID()
 
-    // Auto-fill and send mode
-    @AppStorage("autoFillAndSend") private var autoFillAndSend: Bool = false
+    // Auto-fill and send mode (per-workspace, with fallback for unassigned sessions)
+    @AppStorage("autoFillAndSendUnassigned") private var autoFillAndSendUnassigned: Bool = false
+
+    /// Computed auto-fill state for current session (per-workspace)
+    private var autoFillAndSend: Bool {
+        get {
+            if let sessionId = sessionOrganizer.activeSessionId {
+                return sessionOrganizer.isAutoEnabled(forSessionId: sessionId)
+            }
+            return autoFillAndSendUnassigned
+        }
+    }
+
+    /// Binding for auto-fill toggle (writes to workspace or fallback)
+    private var autoFillAndSendBinding: Binding<Bool> {
+        Binding(
+            get: { autoFillAndSend },
+            set: { newValue in
+                if let sessionId = sessionOrganizer.activeSessionId {
+                    sessionOrganizer.setAutoEnabled(newValue, forSessionId: sessionId)
+                } else {
+                    autoFillAndSendUnassigned = newValue
+                }
+            }
+        )
+    }
 
     // Streaming mode - uses file watcher for real-time updates
     @AppStorage("useStreamingMode") private var useStreamingMode: Bool = true
@@ -68,6 +267,10 @@ struct NativeAppsView: View {
 
     // Debug: Hook messages inspector
     @State private var showHookMessagesInspector = false
+
+    // User context for AI suggestions
+    @State private var showContextInput = false
+    @State private var userContextInput = ""
 
     struct ClaudeMessage: Identifiable, Codable {
         let id: UUID
@@ -193,6 +396,11 @@ struct NativeAppsView: View {
             // Check Apple Events permission
             Task {
                 hasAppleEventsPermission = await TerminalInspector.shared.checkAppleEventsPermission()
+            }
+
+            // Discover available terminal tabs for TTY selector
+            Task {
+                await refreshAvailableTTYs()
             }
 
             // Start webhook server
@@ -509,19 +717,30 @@ struct NativeAppsView: View {
         // All message handling is now done via the NotificationCenter observer for .claudeCodeContextReceived
         // This ensures proper session filtering and prevents duplicate messages
         .onChange(of: suggestionService.isGenerating) { wasGenerating, isGenerating in
+            // Debug: trace auto-send flow
+            print("🔄 [Auto] isGenerating changed: \(wasGenerating) → \(isGenerating)")
+            print("🔄 [Auto] autoFillAndSend = \(autoFillAndSend), sessionId = \(sessionOrganizer.activeSessionId ?? "nil")")
+
             // When suggestion completes and auto-fill is enabled
             if wasGenerating && !isGenerating && autoFillAndSend {
                 let suggestion = suggestionService.currentSuggestion
+                print("🔄 [Auto] Suggestion complete, length = \(suggestion.count)")
                 if !suggestion.isEmpty {
                     commandInput = suggestion
+                    print("✅ [Auto] Auto-filling suggestion and scheduling send...")
                     // Auto-send after a brief delay
                     Task {
                         try? await Task.sleep(nanoseconds: 300_000_000) // 0.3s delay
                         await MainActor.run {
+                            print("🚀 [Auto] Executing command now...")
                             executeCommand()
                         }
                     }
+                } else {
+                    print("⚠️ [Auto] Suggestion is empty, skipping auto-send")
                 }
+            } else if wasGenerating && !isGenerating {
+                print("⏭️ [Auto] Suggestion complete but autoFillAndSend is OFF")
             }
         }
         .onChange(of: sessionOrganizer.activeSessionId) { _, newActiveId in
@@ -889,6 +1108,45 @@ struct NativeAppsView: View {
         return (session.name, session.tty, session.cwd, session.terminalId, session.tabId)
     }
 
+    /// The effective TTY to use for command execution (selected or session default)
+    private var effectiveTargetTTY: String? {
+        selectedTargetTTY ?? sessionOrganizer.activeSession?.tty
+    }
+
+    /// Help text describing the current TTY target
+    private var effectiveTTYHelpText: String {
+        if let selected = selectedTargetTTY {
+            return "Commands will be sent to: \(selected)"
+        }
+        if let sessionTTY = sessionOrganizer.activeSession?.tty {
+            return "Commands will be sent to session's TTY: \(sessionTTY)"
+        }
+        if let cwd = sessionOrganizer.activeSession?.cwd {
+            return "Commands will be sent to terminal at: \(cwd)"
+        }
+        return "Commands will be sent to the currently focused Terminal window"
+    }
+
+    /// Refresh the list of available terminal tabs
+    private func refreshAvailableTTYs() async {
+        let tabs = await sessionOrganizer.discoverActiveTerminalTabs()
+
+        // Validate all discovered TTYs
+        for tab in tabs {
+            await sessionOrganizer.validateTTY(tab.tty)
+        }
+
+        // If the currently selected TTY is no longer available, clear it
+        if let selected = selectedTargetTTY {
+            let stillExists = tabs.contains { $0.tty == selected }
+            if !stillExists {
+                await MainActor.run {
+                    selectedTargetTTY = nil
+                }
+            }
+        }
+    }
+
     private var commandExecutionSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -896,45 +1154,17 @@ struct NativeAppsView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundColor(.secondary)
 
-                // Show target session indicator
-                if let target = targetSessionInfo,
-                   (target.tty != nil && !target.tty!.isEmpty) || (target.cwd != nil && !target.cwd!.isEmpty) {
-                    HStack(spacing: 4) {
-                        Image(systemName: target.tty != nil ? "terminal.fill" : "arrow.right.circle.fill")
-                            .font(.system(size: 10))
-                            .foregroundColor(target.tty != nil ? .green : .blue)
-                        Text(target.name)
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundColor(target.tty != nil ? .green : .blue)
-                        // Show TTY indicator if available
-                        if let tty = target.tty, !tty.isEmpty {
-                            Text("(\(tty.replacingOccurrences(of: "/dev/", with: "")))")
-                                .font(.system(size: 8, design: .monospaced))
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule()
-                            .fill((target.tty != nil ? Color.green : Color.blue).opacity(0.1))
-                    )
-                    .help("Command will be sent to: \(target.tty ?? target.cwd ?? "unknown")")
-                } else {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.right.circle")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                        Text("Focused window")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                    }
-                    .help("Command will be sent to currently focused Terminal window")
-                }
+                // Interactive TTY selector dropdown
+                TTYSelectorView(
+                    organizer: sessionOrganizer,
+                    selectedTTY: $selectedTargetTTY,
+                    onRefresh: refreshAvailableTTYs
+                )
+                .help(effectiveTTYHelpText)
 
-                // Auto-fill and send toggle with persona indicator
+                // Auto-fill and send toggle with persona indicator (per-workspace)
                 HStack(spacing: 4) {
-                    Toggle(isOn: $autoFillAndSend) {
+                    Toggle(isOn: autoFillAndSendBinding) {
                         HStack(spacing: 3) {
                             Image(systemName: autoFillAndSend ? "bolt.fill" : "bolt")
                                 .font(.system(size: 8))
@@ -1352,6 +1582,68 @@ struct NativeAppsView: View {
                             }
                             .buttonStyle(.borderless)
                             .help("Preview context sent to LLM")
+                        }
+
+                        // Context input button - add custom context for AI suggestions
+                        Button(action: {
+                            showContextInput.toggle()
+                        }) {
+                            HStack(spacing: 2) {
+                                Image(systemName: userContextInput.isEmpty ? "text.bubble" : "text.bubble.fill")
+                                    .font(.system(size: 10))
+                                if !userContextInput.isEmpty {
+                                    Circle()
+                                        .fill(Color.blue)
+                                        .frame(width: 6, height: 6)
+                                }
+                            }
+                        }
+                        .buttonStyle(.borderless)
+                        .help(userContextInput.isEmpty ? "Add context for AI suggestion" : "Edit context (\(userContextInput.count) chars)")
+                        .popover(isPresented: $showContextInput, arrowEdge: .bottom) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("Additional Context")
+                                        .font(.headline)
+                                    Spacer()
+                                    if !userContextInput.isEmpty {
+                                        Button("Clear") {
+                                            userContextInput = ""
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .foregroundColor(.secondary)
+                                    }
+                                }
+
+                                Text("Provide context to guide the AI suggestion (e.g., project goals, current focus, constraints)")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+
+                                TextEditor(text: $userContextInput)
+                                    .font(.system(size: 12))
+                                    .frame(width: 300, height: 120)
+                                    .scrollContentBackground(.hidden)
+                                    .background(Color(nsColor: .textBackgroundColor))
+                                    .cornerRadius(6)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .stroke(Color.secondary.opacity(0.3), lineWidth: 1)
+                                    )
+
+                                HStack {
+                                    Text("\(userContextInput.count) characters")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                    Spacer()
+                                    Button("Done") {
+                                        showContextInput = false
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+                                }
+                            }
+                            .padding()
+                            .frame(width: 340)
                         }
 
                         // Generate button - show when no suggestion and not generating
@@ -1836,8 +2128,12 @@ struct NativeAppsView: View {
     // MARK: - Actions
 
     private func executeCommand() {
-        guard !commandInput.isEmpty else { return }
+        guard !commandInput.isEmpty else {
+            print("⚠️ [executeCommand] commandInput is empty, returning early")
+            return
+        }
 
+        print("🎯 [executeCommand] Starting with input: \(commandInput.prefix(50))...")
         // Strip ANSI escape sequences (bracketed paste mode, etc.)
         let command = stripANSIEscapeSequences(commandInput)
         commandInput = ""
@@ -1847,30 +2143,41 @@ struct NativeAppsView: View {
 
         Task {
             do {
+                print("🔍 [executeCommand] Looking up session...")
+                print("   activeSessionId: \(sessionOrganizer.activeSessionId ?? "nil")")
+
+                // Determine the target TTY: use selected override or session default
+                let targetTty = await MainActor.run { self.selectedTargetTTY }
+
                 // Check if we have an active session - target that specific Terminal
                 if let activeSessionId = sessionOrganizer.activeSessionId,
                    let session = sessionOrganizer.findSession(bySessionId: activeSessionId) {
-                    // Use TTY (preferred) or cwd (fallback) to find the Terminal tab
-                    let hasTty = session.tty != nil && !session.tty!.isEmpty
+                    print("✅ [executeCommand] Found session: \(session.name)")
+                    // Use selected TTY (if set), session TTY, or cwd (fallback) to find the Terminal tab
+                    let effectiveTty = targetTty ?? session.tty
+                    let hasTty = effectiveTty != nil && !effectiveTty!.isEmpty
                     let hasCwd = session.cwd != nil && !session.cwd!.isEmpty
+                    print("   hasTty: \(hasTty), hasCwd: \(hasCwd), selectedTTY: \(targetTty ?? "nil")")
 
                     if hasTty || hasCwd {
                         print("🎯 Executing command in session: \(session.name)")
-                        print("   Terminal: \(session.terminalId ?? "?"):\(session.tabId ?? "?"), TTY: \(session.tty ?? "nil"), cwd: \(session.cwd ?? "nil")")
+                        print("   Target TTY: \(effectiveTty ?? "nil") (selected: \(targetTty ?? "nil"), session: \(session.tty ?? "nil"))")
+                        print("   Terminal: \(session.terminalId ?? "?"):\(session.tabId ?? "?"), cwd: \(session.cwd ?? "nil")")
 
                         let _ = try await monitor.executeCommandInSession(
                             command,
                             terminalId: session.terminalId,
                             tabId: session.tabId,
-                            targetTty: session.tty,
+                            targetTty: effectiveTty,  // Use effective TTY (selected or session default)
                             fallbackCwd: session.cwd
                         )
+                        print("✅ [executeCommand] Command sent successfully to session")
 
                         await MainActor.run {
                             let friendlyName = formatTerminalName(
                                 terminalId: session.terminalId,
                                 tabId: session.tabId,
-                                tty: session.tty,
+                                tty: effectiveTty,
                                 cwd: session.cwd
                             )
                             withAnimation(.easeIn(duration: 0.2)) {
@@ -1894,7 +2201,42 @@ struct NativeAppsView: View {
                     }
                 }
 
+                // Check if we have a selected TTY but no active session
+                if let tty = targetTty {
+                    print("🎯 Executing command to selected TTY (no active session): \(tty)")
+
+                    let _ = try await monitor.executeCommandInSession(
+                        command,
+                        terminalId: nil,
+                        tabId: nil,
+                        targetTty: tty,
+                        fallbackCwd: nil
+                    )
+                    print("✅ [executeCommand] Command sent successfully to selected TTY")
+
+                    await MainActor.run {
+                        withAnimation(.easeIn(duration: 0.2)) {
+                            commandOutput = "Command sent to \(tty.replacingOccurrences(of: "/dev/", with: ""))"
+                        }
+                        isExecutingCommand = false
+
+                        // Auto-dismiss after 2.5 seconds
+                        Task {
+                            try? await Task.sleep(nanoseconds: 2_500_000_000)
+                            await MainActor.run {
+                                if !commandOutput.isEmpty {
+                                    withAnimation(.easeOut(duration: 0.2)) {
+                                        commandOutput = ""
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    return
+                }
+
                 // No specific session or no TTY/cwd - execute in focused Terminal (legacy behavior)
+                print("⚠️ [executeCommand] No session/TTY/cwd - falling back to focused Terminal")
                 let _ = try await monitor.executeCommandAndWait(command)
 
                 await MainActor.run {
@@ -1917,6 +2259,7 @@ struct NativeAppsView: View {
                 }
             } catch {
                 let errorMessage = error.localizedDescription
+                print("❌ [executeCommand] Error: \(errorMessage)")
                 await MainActor.run {
                     commandError = errorMessage
                     isExecutingCommand = false
@@ -2034,7 +2377,8 @@ struct NativeAppsView: View {
             toolCalls: [],
             messageCount: claudeConversation.count,
             stopReason: "manual",
-            timestamp: Date()
+            timestamp: Date(),
+            userContext: userContextInput.isEmpty ? nil : userContextInput
         )
 
         await suggestionService.analyzeAndSuggest(context: context)
@@ -2067,7 +2411,8 @@ struct NativeAppsView: View {
             toolCalls: [],
             messageCount: claudeConversation.count,
             stopReason: "manual",
-            timestamp: Date()
+            timestamp: Date(),
+            userContext: userContextInput.isEmpty ? nil : userContextInput
         )
     }
 

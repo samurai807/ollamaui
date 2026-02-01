@@ -41,6 +41,26 @@ struct SuggestionDebugContext {
     let lastResponseTruncated: Bool
     let sessionId: String
     let cwd: String?
+
+    // Size metrics
+    let totalBytes: Int
+    let estimatedTokens: Int
+
+    /// Calculate total content that will be sent to the LLM
+    var totalCharacters: Int {
+        systemPrompt.count + userPrompt.count
+    }
+
+    /// Format bytes as human readable string
+    var formattedBytes: String {
+        if totalBytes < 1024 {
+            return "\(totalBytes) B"
+        } else if totalBytes < 1024 * 1024 {
+            return String(format: "%.1f KB", Double(totalBytes) / 1024.0)
+        } else {
+            return String(format: "%.2f MB", Double(totalBytes) / (1024.0 * 1024.0))
+        }
+    }
 }
 
 struct SuggestionPersona: Identifiable, Codable, Equatable {
@@ -308,7 +328,9 @@ class SuggestionService: ObservableObject {
 
         // OPTIMIZATION: Debounce - PER SESSION checks for better control
         let sessionId = context.sessionId
-        let responseHash = context.lastResponse.prefix(200).hashValue
+        // Include messageCount in hash to detect new messages even if response prefix is similar
+        let hashInput = "\(context.lastResponse.prefix(200))|\(context.messageCount)"
+        let responseHash = hashInput.hashValue
 
         // Get cached values for this session
         let lastHash = sessionHashCache[sessionId] ?? 0
@@ -440,6 +462,11 @@ class SuggestionService: ObservableObject {
 
         var conversationText = ""
 
+        // Include user-provided context if available
+        if let userContext = context.userContext, !userContext.isEmpty {
+            conversationText += "[User Context]: \(userContext)\n\n"
+        }
+
         for msg in recentMessages {
             if let message = msg["message"] as? [String: Any],
                let role = message["role"] as? String {
@@ -517,6 +544,13 @@ class SuggestionService: ObservableObject {
             : context.lastResponse
         let lastResponseTruncated = context.lastResponse.count > 1500
 
+        // Calculate size metrics
+        let totalContent = personaPrompt + userPrompt
+        let totalBytes = totalContent.utf8.count
+        // Rough token estimation: ~4 characters per token for English text
+        // This is an approximation - actual tokenization varies by model
+        let estimatedTokens = (totalContent.count + 3) / 4
+
         return SuggestionDebugContext(
             personaName: personaName,
             systemPrompt: personaPrompt,
@@ -529,7 +563,9 @@ class SuggestionService: ObservableObject {
             lastResponsePreview: lastResponsePreview,
             lastResponseTruncated: lastResponseTruncated,
             sessionId: context.sessionId,
-            cwd: context.cwd
+            cwd: context.cwd,
+            totalBytes: totalBytes,
+            estimatedTokens: estimatedTokens
         )
     }
 }

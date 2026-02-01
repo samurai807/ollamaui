@@ -105,6 +105,13 @@ struct SuggestionDebugView: View {
                 settingPill(label: "Temperature", value: String(format: "%.1f", debugContext.temperature))
                 settingPill(label: "Max Tokens", value: "\(debugContext.maxTokens)")
             }
+
+            // Request size metrics
+            HStack(spacing: 20) {
+                settingPill(label: "Est. Tokens", value: "~\(debugContext.estimatedTokens)")
+                settingPill(label: "Request Size", value: debugContext.formattedBytes)
+                settingPill(label: "Total Chars", value: "\(debugContext.totalCharacters)")
+            }
         }
     }
 

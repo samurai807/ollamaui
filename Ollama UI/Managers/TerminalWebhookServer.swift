@@ -555,11 +555,6 @@ class TerminalWebhookServer: ObservableObject {
 
         print("📥 Received context: session=\(sessionId.prefix(8))..., tty=\(tty ?? "nil"), terminal=\(terminalId ?? "?"):\(tabId ?? "?"), transcript=\(transcriptPath?.suffix(30) ?? "nil")")
 
-        // Register session with organizer (includes tty, terminal_id, tab_id)
-        Task { @MainActor in
-            SessionOrganizer.shared.registerSession(sessionId: sessionId, cwd: cwd, tty: tty, terminalId: terminalId, tabId: tabId)
-        }
-
         // Parse messages array
         let messages = data["messages"] as? [[String: Any]] ?? []
 
@@ -572,60 +567,79 @@ class TerminalWebhookServer: ObservableObject {
             )
         }
 
-        let context = ClaudeCodeContext(
-            sessionId: sessionId,
-            cwd: cwd,
-            tty: tty,
-            terminalId: terminalId,
-            tabId: tabId,
-            transcriptPath: transcriptPath,
-            messages: messages,
-            lastResponse: lastResponse,
-            toolCalls: toolCalls,
-            messageCount: messageCount,
-            stopReason: stopReason,
-            timestamp: Date()
-        )
+        // Process context with TTY discovery in async task
+        Task { @MainActor in
+            var effectiveTty = tty
 
-        latestClaudeContext = context
+            // Auto-discover TTY if not provided but cwd is available
+            if (tty == nil || tty?.isEmpty == true) && cwd != nil {
+                print("🔍 TTY not provided, attempting to discover from cwd...")
+                if let discoveredTty = await TerminalInspector.shared.discoverTTY(forCwd: cwd) {
+                    effectiveTty = discoveredTty
+                    print("✅ Auto-discovered TTY: \(discoveredTty)")
+                }
+            }
 
-        // Cache context by session ID for stop hook enrichment
-        contextCacheLock.lock()
-        sessionContextCache[sessionId] = context
-        contextCacheLock.unlock()
+            // Register session with organizer (includes discovered tty)
+            SessionOrganizer.shared.registerSession(sessionId: sessionId, cwd: cwd, tty: effectiveTty, terminalId: terminalId, tabId: tabId)
 
-        // Post notification with full context
-        NotificationCenter.default.post(
-            name: .claudeCodeContextReceived,
-            object: nil,
-            userInfo: [
-                "context": context,
-                "session_id": sessionId,
-                "last_response": lastResponse,
-                "message_count": messageCount
-            ]
-        )
+            // Create context with discovered TTY
+            let context = ClaudeCodeContext(
+                sessionId: sessionId,
+                cwd: cwd,
+                tty: effectiveTty,
+                terminalId: terminalId,
+                tabId: tabId,
+                transcriptPath: transcriptPath,
+                messages: messages,
+                lastResponse: lastResponse,
+                toolCalls: toolCalls,
+                messageCount: messageCount,
+                stopReason: stopReason,
+                timestamp: Date(),
+                userContext: nil
+            )
 
-        // Also trigger the completion notification
-        let completionEvent = ClaudeCodeEvent(
-            type: .stop,
-            sessionId: sessionId,
-            cwd: cwd,
-            stopReason: stopReason,
-            timestamp: Date()
-        )
+            self.latestClaudeContext = context
 
-        latestClaudeCompletion = completionEvent
+            // Cache context by session ID for stop hook enrichment
+            self.contextCacheLock.lock()
+            self.sessionContextCache[sessionId] = context
+            self.contextCacheLock.unlock()
 
-        NotificationCenter.default.post(
-            name: .claudeCodeCompleted,
-            object: nil,
-            userInfo: [
-                "event": completionEvent,
-                "context": context,
-                "session_id": sessionId
-            ]
-        )
+            // Post notification with full context
+            NotificationCenter.default.post(
+                name: .claudeCodeContextReceived,
+                object: nil,
+                userInfo: [
+                    "context": context,
+                    "session_id": sessionId,
+                    "last_response": lastResponse,
+                    "message_count": messageCount
+                ]
+            )
+
+            // Also trigger the completion notification
+            let completionEvent = ClaudeCodeEvent(
+                type: .stop,
+                sessionId: sessionId,
+                cwd: cwd,
+                stopReason: stopReason,
+                timestamp: Date()
+            )
+
+            self.latestClaudeCompletion = completionEvent
+
+            NotificationCenter.default.post(
+                name: .claudeCodeCompleted,
+                object: nil,
+                userInfo: [
+                    "event": completionEvent,
+                    "context": context,
+                    "session_id": sessionId
+                ]
+            )
+        }
 
         // Record hook message for debugging
         recordHookMessage(
@@ -730,7 +744,8 @@ class TerminalWebhookServer: ObservableObject {
             toolCalls: toolCalls,
             messageCount: messages.count,
             stopReason: stopReason,
-            timestamp: Date()
+            timestamp: Date(),
+            userContext: nil
         )
     }
 
@@ -879,6 +894,7 @@ struct ClaudeCodeContext: Identifiable {
     let messageCount: Int
     let stopReason: String
     let timestamp: Date
+    let userContext: String?  // User-provided context for AI suggestions
 
     struct ToolCallInfo {
         let tool: String
